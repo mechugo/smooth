@@ -789,6 +789,24 @@ pub struct Surface {
     pub rect: Rect,
 }
 
+/// Give glass its looks. Where the bar is clear, only the bar is: a panel full of words has to be readable.
+/// On a taskbar with a background of its own the islands are a light sheen on it, with their rim.
+pub fn dress(cx: &Cx, glass: &Glass, style: &GlassStyle, what: &What) -> Result<()> {
+    use smooth_core::config::{Fill, Glass as Kind};
+    let look = &cx.st.cfg.look;
+    let bare = cx.st.cfg.bar.fill != Fill::Nothing;
+    if !(bare || look.glass == Kind::Clear) || !matches!(what, What::Island(_)) {
+        return glass.style(style, &cx.st.pal);
+    }
+    let mut p = cx.st.pal;
+    // The slider for the tint starts at nothing here.
+    let a = (look.tint - 0.3) / 0.65;
+    let tint = if bare { (p.text.alpha(0.09), p.text.alpha(0.04)) } else { (p.tint.0.alpha(a), p.tint.1.alpha(a)) };
+    (p.solid, p.tint) = (p.solid.alpha(0.0), tint);
+    // The shadow would show through.
+    glass.style(&GlassStyle::new(cx.gfx, smooth_compose::Backdrop::Solid, cx.scale, 0.0)?, &p)
+}
+
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
@@ -796,7 +814,7 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
-        glass.style(style, &cx.st.pal)?;
+        dress(cx, &glass, style, what)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -857,7 +875,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        dress(cx, &self.glass, style, &self.what)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

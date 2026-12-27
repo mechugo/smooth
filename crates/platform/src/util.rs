@@ -167,6 +167,10 @@ pub fn typed_languages() -> Vec<String> {
     let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
 }
+/// Is this Windows 10? The official releases of Smooth are made for Windows 11 only.
+pub fn before_11() -> bool {
+    reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|b| b.trim().parse::<u32>().ok()).is_some_and(|b| b < 22000)
+}
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {

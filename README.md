@@ -1,3 +1,38 @@
+# Smooth for Windows 10
+
+[Smooth](https://github.com/fursonek/smooth) by [fursonek](https://github.com/fursonek) replaces the Windows taskbar and Start menu, and is made for Windows 11. This is an unofficial version of **0.6.0** that runs on **Windows 10** (22H2, x64), with a bar in the order of the Windows taskbar.
+
+The port to Windows 10 is by [abdul-muqeet2k](https://github.com/abdul-muqeet2k/smooth-windows10), made for 0.4.1 and brought to 0.6.0 here. Tested on one PC: build 19045, one screen at 100%.
+
+## Build and run
+
+There is no download yet. With [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
+
+```
+cargo build --release --locked -p smooth-shell
+target\release\smooth.exe --try
+```
+
+`--try` runs beside the normal taskbar and takes no keys. Without it Smooth takes the place of the taskbar; `--quit` ends it and brings the taskbar back, `--restore` does so if anything ever goes wrong, and `--install` installs it for the current user.
+
+## What is different from Smooth 0.6.0
+
+- **Order of the bar:** the apps first, in the middle or at the left, and the clock at the right end. The old free order is *As arranged* under *Settings → Bar → Place of the apps*.
+- **Settings are a window** like any other: they stay open, can be moved and minimised, and are in Alt+Tab.
+- **Apps in the background** behind an arrow, including those that do not send their icon to a new taskbar.
+- **Keyboard layout:** the language on the bar, a click takes the next one. It is there with two layouts or more.
+- **Buttons** for Task Manager and for the settings of Smooth.
+- **Notifications come first** in the home panel, and the list shows up to seven.
+- **The pill rests** while it has nothing to say, and music in it is off until switched on.
+- **From the port:** height of the bar, size of the icons, a background along the whole edge, and a tidier app list.
+- **Updates are off,** because an official one would replace this version.
+
+Problems with this version belong [here](https://github.com/mechugo/smooth/issues), not with the original project. Licence: GPL-3.0, as the original.
+
+---
+
+*The original readme follows.*
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
@@ -127,6 +162,17 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
+
+**This copy is changed to run on Windows 10** (22H2, build 19045) as well. The changes, made in December 2026 and under the same licence:
+
+- live glass asks for its backdrop the way Windows 10 knows (`crates/shell/src/win.rs`);
+- Segoe UI and Segoe MDL2 Assets stand in for the two fonts that only Windows 11 has (`crates/compose/src/painter.rs`);
+- on Windows 10 it does not look for new versions, because an official release would replace this one.
+- Explorer on Windows 10 keeps showing its taskbars again, so they are made invisible and let clicks through instead of being hidden (`crates/platform/src/taskbar.rs`);
+- the height of the bar (22–70 px, 30 by default) and the size of the icons (12–48 px, 18 by default) can be set, and everything on the bar follows them;
+- the bar can have a background along the whole edge like the taskbar of Windows, solid or blurred, or none (*Settings → Bar → Background*). Live blur needs *Transparency effects* in the Windows settings; without them the blurred wallpaper stands in;
+- the app list in Start is tidied and long names take two lines, and the greeting in the pill can be switched off;
+- icons no longer grow under the pointer unless *Magnify icons* is on, memory and disks are painted only when their numbers change, and the numbers are read every 3 seconds instead of 2.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place

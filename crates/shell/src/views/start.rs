@@ -1,8 +1,10 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::{Align, TextStyle};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::apps::App;
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
@@ -21,12 +23,17 @@ pub fn pinned(st: &State) -> Vec<String> {
     }
 }
 /// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
-    if st.cfg.search.all_apps {
-        &st.apps
-    } else {
-        &[]
+fn listed(st: &State) -> Vec<&App> {
+    if !st.cfg.search.all_apps {
+        return vec![];
     }
+    st.apps.iter().filter(|a| !st.cfg.search.tidy || !clutter(a, &st.apps)).collect()
+}
+/// Nothing one starts from day to day: what removes or resets a program, and the 32-bit twin of another.
+fn clutter(a: &App, all: &[App]) -> bool {
+    let name = a.name.to_lowercase();
+    let twin = || name.strip_suffix("(x86)").is_some_and(|n| all.iter().any(|b| b.name.to_lowercase() == n.trim_end()));
+    name.starts_with("uninstall") || name.contains("reset preferences") || twin()
 }
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
@@ -95,8 +102,10 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let q = r.inset(4.0, 3.0);
     ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
-    ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 9.0, 40.0, 40.0));
+    // A second line for long names, or they all look the same.
+    let r = rect(q.x + 3.0, q.y + 52.0, q.w - 6.0, 33.0);
+    ui.p.text(&name, r, TextStyle { wrap: true, ..Ui::style(12.0, 400, ui.c.text, Align::Center) });
 }
 
 pub fn body(ui: &mut Ui) {
@@ -207,5 +216,17 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_clutter_is_left_out() {
+        let all = ["PowerShell", "PowerShell (x86)", "Odd (x86)", "Uninstall IDM", "UnInstall", "VLC", "VLC skinned", "VLC - reset preferences and cache files", "YouTube", "YouTube (1)"];
+        let all = all.map(|n| App { name: n.into(), ..Default::default() });
+        let left: Vec<_> = all.iter().filter(|a| !clutter(a, &all)).map(|a| a.name.as_str()).collect();
+        assert_eq!(left, ["PowerShell", "Odd (x86)", "VLC", "VLC skinned", "YouTube", "YouTube (1)"]);
     }
 }

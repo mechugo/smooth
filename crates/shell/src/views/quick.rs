@@ -10,6 +10,9 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+/// Of the panel with nothing but icons.
+const ICON_COLS: usize = 6;
+const ICON: f32 = 44.0;
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -51,12 +54,17 @@ fn brightness_never_controls_a_different_screen() {
 }
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
+    if q == Quick::Icons {
+        let rows = tray(st).len().div_ceil(ICON_COLS).max(1) as f32;
+        return (PAD * 2.0 + ICON_COLS as f32 * ICON, (PAD * 2.0 + 38.0 + rows * ICON).min(ctx.h - 24.0));
+    }
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
+        Quick::Icons => 0.0,
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -69,6 +77,23 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
+        Quick::Icons => {
+            let mut a = a;
+            let mut top = a.cut_top(30.0);
+            a.cut_top(8.0);
+            let label = tr("Pin icons");
+            ui.icon_button(top.cut_right(30.0), g::PIN, label, Act::Open(What::Quick(Quick::Tray))).tip = Some(label.into());
+            ui.text(tr("Apps in the background"), top.inset(4.0, 0.0), 12.5, 600, ui.c.dim);
+            let icons = tray(ui.st);
+            if icons.is_empty() {
+                ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
+            }
+            for row in icons.chunks(ICON_COLS) {
+                for (i, r) in row.iter().zip(a.cut_top(ICON).columns(ICON_COLS, 0.0)) {
+                    tray_icon(ui, *i, r.center(40.0, 40.0));
+                }
+            }
+        }
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
@@ -94,7 +119,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     let mut h = a.cut_top(36.0);
     a.cut_top(12.0);
-    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(Quick::Main)));
+    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(if ui.st.from_icons { Quick::Icons } else { Quick::Main })));
     h.cut_left(8.0);
     if let Some((on, act)) = switch {
         ui.toggle(h.cut_right(46.0), 0.0, 12.0, on, title, act);

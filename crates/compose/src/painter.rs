@@ -13,8 +13,10 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
-const ICONS: &str = "Segoe Fluent Icons";
-const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
+/// The icon font of Windows 11, and the one of Windows 10, which has nearly all of the same glyphs.
+const ICONS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+/// Glyphs only the newer font has, and what stands in for them.
+const STAND_INS: [(char, char); 2] = [('\u{EEA0}', '\u{E964}'), ('\u{ED1A}', '\u{E738}')];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
@@ -43,6 +45,10 @@ pub struct Shared {
     family: RefCell<(HSTRING, HSTRING)>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
+    /// The system's own typeface, for small and for large text.
+    system: (HSTRING, HSTRING),
+    /// The font with the icons, and whether it is the older one.
+    icons: (HSTRING, bool),
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
@@ -54,6 +60,14 @@ pub struct Shared {
 /// The size of a line of text, by its text, size and weight.
 type Widths = HashMap<(String, u32, u16), (f32, f32)>;
 
+fn installed(dwrite: &IDWriteFactory, name: &str) -> bool {
+    unsafe {
+        let mut c = None;
+        let (mut i, mut ok) = (0, BOOL(0));
+        dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
+    }
+}
+
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
         unsafe {
@@ -61,14 +75,20 @@ impl Shared {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            // Windows 10 has neither the variable typeface nor the newer icons.
+            let system: (HSTRING, HSTRING) =
+                if installed(&dwrite, "Segoe UI Variable Text") { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { ("Segoe UI".into(), "Segoe UI".into()) };
+            let older = !installed(&dwrite, ICONS[0]);
             Ok(Self {
                 dwrite,
                 tabular,
                 widths: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
-                family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
+                family: RefCell::new(system.clone()),
                 locale: Default::default(),
+                system,
+                icons: (ICONS[older as usize].into(), older),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
@@ -76,7 +96,7 @@ impl Shared {
     /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
         let sys = name.is_empty() || !self.has_family(name);
-        *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
+        *self.family.borrow_mut() = if sys { self.system.clone() } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
     }
@@ -93,11 +113,7 @@ impl Shared {
         }
     }
     pub fn has_family(&self, name: &str) -> bool {
-        unsafe {
-            let mut c = None;
-            let (mut i, mut ok) = (0, BOOL(0));
-            self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
-        }
+        installed(&self.dwrite, name)
     }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
         let key = ((size * 100.0) as u32, weight, align, wrap, icon);
@@ -107,7 +123,7 @@ impl Shared {
         unsafe {
             let fam = self.family.borrow();
             let name = if icon {
-                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+                self.icons.0.clone()
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
@@ -385,6 +401,7 @@ impl<'a> Painter<'a> {
         let Some(b) = self.brush(col) else { return };
         unsafe {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
+            let glyph = STAND_INS.iter().find(|s| self.gfx.shared.icons.1 && s.0 == glyph).map_or(glyph, |s| s.1);
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);

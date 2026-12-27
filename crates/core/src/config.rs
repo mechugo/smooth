@@ -22,6 +22,11 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// The order of the bar. `Middle` and `Left` are that of the Windows taskbar: first the apps, in the middle of the screen
+    /// or at its left end, and everything else on the right, the clock last. `Row`: all of it together, as it was dragged.
+    AppsAt { Middle, Left, Row }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -49,7 +54,14 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(
+    /// Clear is no blur at all: the bar lets through what is behind it, and panels are solid.
+    Glass { Live, Wallpaper, Solid, Clear }
+);
+choice!(
+    /// What lies behind the whole length of the bar, as with the taskbar of Windows. With nothing, the islands float.
+    Fill { Solid, Blur, Nothing }
+);
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -184,7 +196,18 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// The strip along the edge that the bar takes, and the size of its icons.
+    pub height: f32,
+    pub icon: f32,
+    pub fill: Fill,
+    /// The words in the pill while there is nothing else to say.
+    pub greeting: bool,
     pub order: Vec<Island>,
+    pub apps_at: AppsAt,
+    /// What is being played, in the pill.
+    pub media: bool,
+    /// The pill is only there while it has something to say.
+    pub pill_rests: bool,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -193,8 +216,6 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
-    /// App icon size in device-independent pixels.
-    pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -220,11 +241,6 @@ impl Bar {
             }
         }
     }
-}
-
-impl Bar {
-    pub const ICON_SIZE_MIN: f32 = 16.0;
-    pub const ICON_SIZE_MAX: f32 = 32.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,6 +270,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Without uninstallers and second copies among them.
+    pub tidy: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -335,19 +353,31 @@ impl Default for Look {
         }
     }
 }
+impl Bar {
+    /// What the sizes may be, from least to most.
+    pub const HEIGHT: (f32, f32) = (22.0, 70.0);
+    pub const ICON: (f32, f32) = (12.0, 48.0);
+}
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            // About as high as the taskbar of Windows 10. The original is 58 and 26.
+            height: 30.0,
+            icon: 18.0,
+            fill: Fill::Solid,
+            greeting: true,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            apps_at: AppsAt::Middle,
+            media: false,
+            pill_rests: true,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
-            floating_panels: false,
+            floating_panels: true,
             hide: Hide::Never,
             reserve_space: true,
-            icon_size: 26.0,
-            magnify: true,
+            magnify: false,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -371,7 +401,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, tidy: true }
     }
 }
 impl Default for Alerts {
@@ -455,8 +485,10 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        let within = |v: f32, (least, most): (f32, f32), usual: f32| if v.is_finite() { v.clamp(least, most).round() } else { usual };
+        self.bar.height = within(self.bar.height, Bar::HEIGHT, 34.0);
+        self.bar.icon = within(self.bar.icon, Bar::ICON, 20.0);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -496,8 +528,8 @@ mod tests {
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
-        assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
-        c.bar.floating_panels = true;
+        assert!(Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        c.bar.floating_panels = false;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
@@ -557,5 +589,7 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+        let c = Config::parse("[bar]\nheight = 3\nicon = 900.0\n");
+        assert_eq!((c.bar.height, c.bar.icon), (22.0, 48.0));
     }
 }

@@ -235,7 +235,9 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         return steam_icon(app, px);
     }
     unsafe {
-        let it = item(id).ok()?;
+        // Some programs have no icon of their own, only their shortcut has: the list of apps knows it.
+        let app = id.to_lowercase().ends_with(".exe").then(|| SHCreateItemFromParsingName(&HSTRING::from(format!("shell:AppsFolder\\{id}")), None).ok()).flatten();
+        let it = app.or_else(|| item(id).ok())?;
         if let Some(p) = drawn(&it, px) {
             return Some(image::trim(p));
         }

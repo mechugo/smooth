@@ -137,19 +137,48 @@ pub fn hide() {
         }
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
-        cover();
+        out_of_sight();
         set_state(ABS_AUTOHIDE);
-        cover();
+        out_of_sight();
     });
+}
+/// Explorer of Windows 10 shows the taskbar of a second screen again as soon as it is hidden, every time. There the
+/// taskbars stay where they are, but cannot be seen and let every click through.
+fn veil(h: HWND, on: bool) {
+    unsafe {
+        let ex = GetWindowLongW(h, GWL_EXSTYLE);
+        let ours = (WS_EX_LAYERED | WS_EX_TRANSPARENT).0 as i32;
+        if on && ex & ours != ours {
+            SetWindowLongW(h, GWL_EXSTYLE, ex | ours);
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
+        } else if !on && ex & ours == ours {
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+            SetWindowLongW(h, GWL_EXSTYLE, ex & !ours);
+        }
+    }
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
+    if crate::util::before_11() {
+        // Changing the style of a window waits for whoever it belongs to.
+        return ask(|| {
+            if !RETURNED.load(SeqCst) && hidden() {
+                out_of_sight();
+            }
+        });
+    }
+    out_of_sight();
+}
+fn out_of_sight() {
+    let veiled = crate::util::before_11();
     for h in explorer_bars() {
         unsafe {
-            if IsWindowVisible(h).as_bool() {
+            if veiled {
+                veil(h, true);
+            } else if IsWindowVisible(h).as_bool() {
                 // Not waiting: if Explorer hangs, the bar must not hang with it.
                 let _ = ShowWindowAsync(h, SW_HIDE);
             }
@@ -162,7 +191,7 @@ pub fn cover_again() {
     ask(|| {
         if !RETURNED.load(SeqCst) && hidden() {
             set_state(ABS_AUTOHIDE);
-            cover();
+            out_of_sight();
         }
     });
 }
@@ -184,6 +213,9 @@ pub fn restore() {
     RETURNED.store(true, SeqCst);
     let show = || {
         for h in &bars {
+            if crate::util::before_11() {
+                veil(*h, false);
+            }
             unsafe {
                 let _ = ShowWindowAsync(*h, SW_SHOWNA);
             }

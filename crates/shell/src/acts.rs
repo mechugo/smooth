@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{grows_from, panel_owner, Slot, WINDOW};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{self as os, apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -60,7 +60,18 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if at.monitor == WINDOW => self.close_window(),
             Act::Close => self.close(true),
+            Act::NextLayout => {
+                os::layouts::next();
+                // Windows says when it is done, but not for every program.
+                self.later(Tick::Layout, 120);
+            }
+            Act::Minimize => {
+                if let Some(h) = self.window() {
+                    wins::minimize(h);
+                }
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -114,6 +125,10 @@ impl App {
                 let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
                 pids.sort_unstable();
                 pids.dedup();
+                if pids.contains(&std::process::id()) {
+                    // That is us, and the taskbar has to come back in good order.
+                    return self.quit();
+                }
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
                 if failed > 0 {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
@@ -500,7 +515,7 @@ impl App {
             let (x, y) = point(at.x, at.y);
             let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));
             // Some programs open their menu with the left button too.
-            if c == tray::Click::Right || self.shown.panel.is_none() {
+            if c == tray::Click::Right || self.idle() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
             tray::click(&t, c, x, y, RECT { left, top, right, bottom });

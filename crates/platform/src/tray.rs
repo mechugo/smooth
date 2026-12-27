@@ -1,6 +1,7 @@
 //! Notification-area icons. Programs send them to whatever window is called `Shell_TrayWnd`;
 //! this one stands in front of Explorer's, keeps a copy, and passes every message on.
 use crate::image::{self, Pixels};
+use crate::known_tray::{self, Known};
 use crate::util::{hwnd, id, text};
 use crate::Post;
 use std::cell::RefCell;
@@ -151,7 +152,12 @@ const SETVERSION: u32 = 4;
 fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon)) -> Option<bool> {
     let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
     let guid = if by_guid { r.guid } else { 0 };
-    let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid));
+    let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| {
+        // One that came from Explorer's list, where the GUID is not to be seen.
+        let at = list.iter().position(|i| by_guid && r.hwnd != 0 && i.guid == 0 && (i.hwnd, i.uid) == (r.hwnd, r.uid))?;
+        list[at].guid = guid;
+        Some(at)
+    });
     match r.what {
         DELETE => at.map(|i| {
             removed(list.remove(i));
@@ -196,6 +202,41 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
         }
         _ => Some(false),
     }
+}
+
+/// Add those that Explorer knows and we do not. Returns whether there were any.
+fn complete(list: &mut Vec<Icon>, known: Vec<Known>, image: impl Fn(&Known) -> Option<Pixels>) -> bool {
+    let mut more = false;
+    for k in known {
+        let at = list.iter().position(|i| (i.hwnd, i.uid) == (k.hwnd, k.uid));
+        if at.is_some_and(|i| list[i].image.is_some() || list[i].hidden) {
+            continue;
+        }
+        let Some(p) = image(&k) else { continue };
+        more = true;
+        match at {
+            Some(i) => list[i].image = Some(p.into()),
+            None => {
+                let r = Request {
+                    what: ADD,
+                    hwnd: k.hwnd,
+                    uid: k.uid,
+                    flags: 0,
+                    callback: 0,
+                    hicon: 0,
+                    tip: String::new(),
+                    state: 0,
+                    mask: 0,
+                    info: String::new(),
+                    version: 0,
+                    title: String::new(),
+                    guid: 0,
+                };
+                list.push(Icon { hwnd: k.hwnd, uid: k.uid, pin_key: pin_key(&r, false), tip: k.tip, image: Some(p.into()), callback: k.callback, version: k.version, ..Default::default() });
+            }
+        }
+    }
+    more
 }
 
 /// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
@@ -255,6 +296,8 @@ impl Restart {
 
 struct Host {
     icons: Vec<Icon>,
+    /// How often the clock has ticked, every two seconds.
+    ticks: u32,
     post: Post<Event>,
     restart: Restart,
 }
@@ -449,13 +492,24 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 }
+                // Soon after the start, once those that answer have done so, and now and then later.
+                let due = HOST.with_borrow_mut(|h| {
+                    h.as_mut().is_some_and(|h| {
+                        h.ticks += 1;
+                        h.ticks == 2 || h.ticks % 15 == 0
+                    })
+                });
+                // Explorer may send us something while it answers, so nothing is held on to here.
+                let known = explorer().filter(|_| due).map(known_tray::list).unwrap_or_default();
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
-                    (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+                    let gone = n != host.icons.len();
+                    let more = complete(&mut host.icons, known, |k| image::from_hicon(HICON(k.hicon as _)).or_else(|| crate::wins::icon(k.hwnd)));
+                    (gone || more).then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
@@ -490,7 +544,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        HOST.set(Some(Host { icons: vec![], ticks: 0, post, restart: Restart::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -606,6 +660,23 @@ mod tests {
             b[8 + 24 + i * 2..][..2].copy_from_slice(&u.to_le_bytes());
         }
         b
+    }
+    #[test]
+    fn what_explorer_knows_is_added_once() {
+        let known = |uid| Known { hwnd: -256, uid, callback: 9, version: 4, hicon: 1, tip: "Steam".into() };
+        let picture = |_: &Known| Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] });
+        let mut l = vec![];
+        assert!(complete(&mut l, vec![known(1), known(2)], picture));
+        assert!(!complete(&mut l, vec![known(1), known(2)], picture), "nothing is there twice");
+        assert_eq!((l.len(), l[0].tip.as_str(), l[0].callback, l[0].version, l[0].available()), (2, "Steam", 9, 4, true));
+        assert!(!complete(&mut l, vec![known(3)], |_| None), "without a picture there is nothing to show");
+        l[0].hidden = true;
+        assert!(!complete(&mut l, vec![known(1)], picture), "what a program hides stays hidden");
+        // The program goes on by its GUID, and it is still the same icon.
+        let mut b = wire(MODIFY, 2, NIF_GUID.0 | NIF_TIP.0, "New");
+        b[8 + 936..8 + 940].copy_from_slice(&77u32.to_le_bytes());
+        assert_eq!(apply(&mut l, &parse(&b).unwrap(), |_| None, drop), Some(true));
+        assert_eq!((l.len(), l[1].tip.as_str(), l[1].guid), (2, "New", 77));
     }
     #[test]
     fn life_of_an_icon() {

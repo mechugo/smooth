@@ -50,6 +50,9 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
+    /// The icons of programs in the background, as behind the arrow of the Windows taskbar.
+    Icons,
+    /// Which of them are on the bar.
     Tray,
     Wifi,
     Bluetooth,
@@ -125,7 +128,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
-    IconSize,
+    BarHeight,
+    BarIcon,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +159,10 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    /// Put the window of the settings away, on the bar.
+    Minimize,
+    /// The next keyboard layout.
+    NextLayout,
     App(String),
     Windows(String),
     Launch(String),
@@ -379,6 +387,9 @@ pub struct State {
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
+    /// The keyboard layouts, and the one of the window in front.
+    pub layouts: Vec<os::layouts::Layout>,
+    pub layout: isize,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
@@ -418,6 +429,8 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    /// The list of tray icons was opened from the panel behind the arrow.
+    pub from_icons: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -469,6 +482,8 @@ impl State {
             net: Default::default(),
             battery: None,
             screens: vec![],
+            layouts: vec![],
+            layout: 0,
             mode: None,
             plans: vec![],
             in_use: Default::default(),
@@ -498,9 +513,10 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
-            tab: Tab::Stash,
+            tab: Tab::Notes,
             day: Date::of(now),
             month: false,
+            from_icons: false,
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -606,13 +622,13 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.cfg.bar.media && self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if self.cfg.bar.media && self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle

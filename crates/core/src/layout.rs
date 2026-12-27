@@ -27,6 +27,23 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// The order of the Windows taskbar: `last` ends at the right end of the screen, and `first` is in the middle of it, or at
+/// the left end, but always clear of the others.
+pub fn sides<K: Copy>(first: &[Item<K>], last: &[Item<K>], width: f32, gap: f32, margin: f32, left: bool) -> (Vec<Placed<K>>, Vec<Placed<K>>) {
+    let long = |v: &[Item<K>]| v.iter().map(|i| i.w + gap).sum::<f32>();
+    let put = |v: &[Item<K>], mut x: f32| {
+        let next = |i: &Item<K>| {
+            let p = Placed { kind: i.kind, x, w: i.w };
+            x += i.w + gap;
+            p
+        };
+        v.iter().map(next).collect::<Vec<_>>()
+    };
+    let end = (width - margin + gap - long(last)).floor();
+    let x = if left { margin } else { ((width - long(first) + gap) / 2.0).round() };
+    (put(first, x.min(end - long(first)).max(margin)), put(last, end))
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -137,6 +154,17 @@ mod tests {
             assert!(even(&p) && p.len() == items.len(), "{p:?}");
             assert!((p[0].x - (1920.0 - last.x - last.w)).abs() <= 1.0, "{p:?}");
         }
+    }
+    #[test]
+    fn the_clock_is_at_the_right_end() {
+        let (first, last) = ([it('a', 300.0)], [it('t', 50.0), it('s', 200.0)]);
+        let (a, b) = sides(&first, &last, 1920.0, 8.0, 8.0, false);
+        assert_eq!((a[0].x, b[0].x, b[1].x + b[1].w), (810.0, 1654.0, 1912.0));
+        assert_eq!(sides(&first, &last, 1920.0, 8.0, 8.0, true).0[0].x, 8.0);
+        // Little room: the apps move over.
+        let (a, b) = sides(&first, &last, 700.0, 8.0, 8.0, false);
+        assert!(even(&[a[0], b[0], b[1]]) && a[0].x >= 8.0, "{a:?} {b:?}");
+        assert!(sides(&first, &[], 700.0, 8.0, 8.0, false).0[0].x == 200.0);
     }
     #[test]
     fn neighbours_step_back_from_the_one_that_grows() {

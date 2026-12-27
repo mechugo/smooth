@@ -10,11 +10,13 @@ use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
+/// The list is as high as what is in it needs, between these two: three notifications and seven.
 const LIST: f32 = 186.0;
+const LIST_MOST: f32 = 434.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.notifications, Tab::Notes), (h.todo, Tab::Todo), (h.stash, Tab::Stash)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
@@ -38,7 +40,15 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+/// The same for all tabs, so that they stay where they are when one is chosen.
+fn list_height(st: &State, ctx: Ctx) -> f32 {
+    let needs = tabs(st).into_iter().map(|t| rows(st, t) as f32 * row_height(t) + if t == Tab::Todo { 42.0 } else { 34.0 }).fold(0.0, f32::max);
+    // What the bar and a little air leave on this screen.
+    let room = ctx.h - crate::layout::strip(st) - 40.0 - around(st);
+    needs.min(LIST_MOST).min(room).max(LIST)
+}
+/// The height of everything but the list.
+fn around(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
@@ -48,12 +58,17 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 52.0 + 10.0;
     }
     if tab(st).is_some() {
-        y += 36.0 + 10.0 + LIST + 10.0;
+        y += 36.0 + 10.0 + 10.0;
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    y
+}
+
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let list = if tab(st).is_some() { list_height(st, ctx) } else { 0.0 };
+    (W, (around(st) + list).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -100,7 +115,7 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        let mut list = a.cut_top(list_height(st, ui.ctx));
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
