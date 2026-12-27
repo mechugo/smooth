@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot, WINDOW};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -269,6 +269,13 @@ pub struct App {
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
+    /// The window of the settings has the keyboard.
+    in_window: bool,
+    /// The field that had the caret there, for when it has the keyboard again.
+    window_field: Option<Field>,
+    /// Which page of them was open last, and where the window was.
+    last_page: Page,
+    window_at: Option<(i32, i32)>,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
     pub switched: u32,
@@ -484,6 +491,10 @@ impl App {
             to,
             screens: vec![],
             shown: Shown::default(),
+            in_window: false,
+            window_field: None,
+            last_page: Page::General,
+            window_at: None,
             dirty: topic::ALL,
             switched: 0,
             microphones: false,
@@ -678,6 +689,7 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        self.sync_window();
         if self.dirty != 0 {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -988,8 +1000,8 @@ impl App {
             }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
-                    let ours = self.screens.iter().any(|s| s.input == p.holder);
-                    if ours && wins::foreground() == p.holder && self.shown.panel.is_none() && wins::exists(p.before) {
+                    let ours = self.ours(p.holder);
+                    if ours && wins::foreground() == p.holder && self.idle() && wins::exists(p.before) {
                         wins::activate(p.before);
                     }
                 }
@@ -997,7 +1009,7 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 // Win+Shift+Arrow moves a window to another screen without a word.
-                let own = self.screens.len() > 1 && self.st.cfg.bar.apps_on != AppsOn::Everywhere;
+                let own = self.st.bars.len() > 1 && self.st.cfg.bar.apps_on != AppsOn::Everywhere;
                 if own && self.st.wins.iter().any(|w| wins::monitor_of(w.hwnd) != w.monitor) {
                     self.windows();
                 }
@@ -1147,7 +1159,7 @@ impl App {
             Tick::Rooms => self.rooms.follow(),
             Tick::Drives => self.look_for_drives(),
             Tick::Trim => {
-                if self.shown.panel.is_none() {
+                if self.shown.panel.is_none() && self.shown.window.is_none() {
                     self.thin_out();
                     self.gfx.trim();
                     util::give_back();
@@ -1155,7 +1167,7 @@ impl App {
             }
             Tick::TrayClick => {
                 self.tray_click = None;
-                let ours = self.screens.iter().any(|s| s.input == wins::foreground());
+                let ours = self.ours(wins::foreground());
                 if !ours && !self.soft && self.tray_menu.is_none() && self.panel().is_some_and(|p| matches!(p, What::Quick(_) | What::Widget(Island::Tray))) {
                     self.close(false);
                 }
@@ -1182,6 +1194,13 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
+            Ev::Active(h, on) if self.window() == Some(h) => self.window_active(on),
+            Ev::Moved(h, x, y) => {
+                if let Some(s) = self.screens.iter_mut().find(|s| s.frame && s.input == h) {
+                    s.moved(x, y);
+                }
+            }
+            Ev::Shut(h) if self.window() == Some(h) => self.close_settings(),
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
@@ -1204,7 +1223,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1453,7 +1472,7 @@ impl App {
         let holder = wins::foreground();
         self.passing = Some(Passing { holder, before: self.before, known });
         // Started from the bar, the keyboard is with another program, where somebody may go on typing.
-        let ours = self.screens.iter().any(|s| s.input == holder);
+        let ours = self.ours(holder);
         self.later(Tick::Passing, if ours { 15_000 } else { 5000 });
         wins::let_forward();
     }
@@ -1517,7 +1536,7 @@ impl App {
     fn activated(&mut self) {
         let front = wins::foreground();
         let h = wins::root_owner(front);
-        if self.screens.iter().any(|s| s.input == h) || h == 0 {
+        if self.ours(h) || h == 0 {
             return;
         }
         // A window can belong to another one and still have a place of its own in the list.
@@ -1571,7 +1590,7 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
-                if st.between_songs(t.as_ref(), self.shown.panel.is_some() || st.keys.is_some()) {
+                if st.between_songs(t.as_ref(), self.shown.panel.as_ref().is_some_and(|p| p.monitor != WINDOW) || st.keys.is_some()) {
                     self.next_track = t;
                     self.after(Tick::Song, 350);
                 } else {
@@ -2030,7 +2049,7 @@ impl App {
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            let _ = s.restyle(&self.st, self.motion, solid || s.frame, wall);
         }
         self.dirty = topic::ALL;
     }
@@ -2038,7 +2057,7 @@ impl App {
         let glass = self.wallpaper_glass();
         // The accent colour needs the main screen only.
         let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
-        let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
+        let v = self.screens.iter().filter(|s| !s.frame).take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
         jobs::wallpaper(&self.link, v, glass);
     }
 
@@ -2059,12 +2078,19 @@ impl App {
         c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
     }
     fn build(&mut self) -> Result<()> {
+        // The settings are not on a screen of ours, so they outlive them.
+        let window = self.screens.pop_if(|s| s.frame);
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
-        for m in self.monitors() {
-            let game = self.game && taken(full.as_slice(), m.id);
-            self.screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), game)?);
+        let monitors = self.monitors();
+        let made: Result<Vec<_>> = monitors.iter().map(|m| Overlay::new(&self.gfx, &self.st, m, full == Some(m.id), self.game && taken(full.as_slice(), m.id))).collect();
+        match made {
+            Ok(v) => self.screens = v,
+            Err(e) => {
+                self.screens.extend(window);
+                return Err(e);
+            }
         }
         for s in &self.screens {
             crate::drop::accept(s.input);
@@ -2078,6 +2104,9 @@ impl App {
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
+        if let Some(w) = window {
+            self.keep_window(w);
+        }
         self.restyle();
         // Both take a while to answer, and the panel that shows them should open complete.
         let _ = self.to.light.send(power::Cmd::Refresh);
@@ -2088,7 +2117,8 @@ impl App {
     fn rebuild(&mut self) {
         let same = {
             let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+            let old: Vec<_> = self.screens.iter().filter(|s| !s.frame).map(|s| &s.m).collect();
+            now.iter().collect::<Vec<_>>() == old
         };
         if same {
             if self.gfx.recover() {
@@ -2113,13 +2143,18 @@ impl App {
     }
     pub fn start_over(&mut self) {
         self.end_peek();
-        (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
+        let shown = std::mem::take(&mut self.shown);
+        // The settings stay, with or without the keyboard.
+        (self.shown.panel, self.shown.window) = (shown.panel.filter(|p| p.monitor == WINDOW), shown.window);
+        (self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (None, None, None, None, None);
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
         self.st.start_folder = None;
         self.cancel(Tick::StartGroup);
         self.st.tray_drag = None;
+        self.soft = false;
+        self.cancel(Tick::Unhover);
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -2469,12 +2504,12 @@ impl App {
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
-        let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        let front = if self.game && self.panel().is_some() && self.before != 0 && self.ours(foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
         self.reached.clear();
-        for s in &self.screens {
+        for s in self.screens.iter().filter(|s| !s.frame) {
             let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
             if self.st.hide_on(s.m.id) == Hide::Covered && in_sight(&self.st.wins, &behind).any(reaches) {
                 self.reached.push(s.m.id);
@@ -2522,7 +2557,7 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
+            let busy = !self.idle() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
             if !near && !busy {
                 self.revealed = None;
             } else {
@@ -2533,15 +2568,14 @@ impl App {
         if self.game || changed || moved {
             self.leave_to_game();
         }
-        // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
-            self.close(false);
-        }
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
+            if self.screens[n].frame {
+                continue;
+            }
             let id = self.screens[n].m.id;
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
             if self.screens[n].keep_off(&self.st, full) {
@@ -2669,8 +2703,191 @@ impl App {
         self.screens.iter().find(|s| s.m.id == id)
     }
 
+    // The settings are a window like those of other programs. With the keyboard they are the open panel, and all that
+    // works in a panel works in them; without it they wait in `shown.window` and stay in view.
+
+    /// The window of the settings, if it is open.
+    pub fn window(&self) -> Option<isize> {
+        self.screens.iter().find(|s| s.frame).map(|s| s.input)
+    }
+    /// Is this the window that belongs to a screen? That of the settings counts among those of other programs.
+    pub fn ours(&self, h: isize) -> bool {
+        self.screens.iter().any(|s| !s.frame && s.input == h)
+    }
+    /// Is nothing open on the bar? The settings are no reason for it to hold still.
+    pub fn idle(&self) -> bool {
+        self.shown.panel.as_ref().is_none_or(|p| p.monitor == WINDOW)
+    }
+    fn open_window(&mut self, page: Page, monitor: Option<isize>) {
+        self.clear_tray_menu();
+        self.close_menu();
+        self.cancel(Tick::Unhover);
+        if !self.idle() {
+            self.close(false);
+        }
+        // From elsewhere the settings as such are meant, so they are as they were left.
+        let page = if page == Page::General && monitor != Some(WINDOW) { self.last_page } else { page };
+        if self.window().is_none() {
+            let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| self.here());
+            let place = self.window_place(monitor, self.window_at);
+            let Ok(mut w) = Overlay::window(&self.gfx, &self.st, &place) else { return };
+            let _ = w.restyle(&self.st, self.motion, true, None);
+            self.screens.push(w);
+            (self.shown.window, self.in_window) = (None, false);
+        }
+        self.shown.tip = None;
+        self.passing = None;
+        self.focus = None;
+        self.set_field(None);
+        self.window_field = None;
+        let what = What::Settings(page);
+        let was = self.shown.window.take().or_else(|| self.shown.panel.take());
+        self.shown.panel = Some(Panel { what: what.clone(), monitor: WINDOW, from: Rect::default() });
+        self.last_page = page;
+        if was.is_none_or(|p| p.what != what) {
+            self.prepare(&what);
+        }
+        self.dirty |= topic::VIEW;
+        if let (Some(h), false) = (self.window(), self.run.hands_off) {
+            win::restore(h);
+            if wins::foreground() != h {
+                win::focus(h);
+            }
+        }
+    }
+    /// What the bar takes at the top or the bottom. An upright one is never in the way of the header.
+    fn level_strip(&self) -> f32 {
+        if self.st.cfg.bar.edge.upright() {
+            0.0
+        } else {
+            crate::layout::strip(&self.st)
+        }
+    }
+    /// Where the window goes on a screen: where it was, or in the middle.
+    fn window_place(&self, monitor: isize, at: Option<(i32, i32)>) -> util::Monitor {
+        let all = util::monitors();
+        // Where it was may be on another screen than the one that was clicked on.
+        let old = at.and_then(|(x, y)| all.iter().find(|m| (m.x - 40..m.x + m.w).contains(&x) && (m.y..m.y + m.h).contains(&y)));
+        let m = old.or_else(|| all.iter().find(|m| m.id == monitor)).or(all.first()).cloned();
+        let m = m.unwrap_or(util::Monitor { id: 0, name: String::new(), x: 0, y: 0, w: 1920, h: 1080, scale: 1.0, primary: true });
+        let k = m.scale * self.st.cfg.general.size / 100.0;
+        let strip = (self.level_strip() * k).round() as i32;
+        let top = self.st.cfg.bar.edge == Edge::Top;
+        let w = ((crate::views::settings::W * k).round() as i32).min(m.w - (24.0 * k) as i32);
+        let h = ((crate::views::settings::H * k).round() as i32).min(m.h - strip - (24.0 * k) as i32);
+        let middle = (m.x + (m.w - w) / 2, m.y + (m.h - strip - h) / 2 + if top { strip } else { 0 });
+        let at = at.filter(|_| old.is_some()).unwrap_or(middle);
+        let (x, y) = crate::layout::keep_reach(at, w, (m.x, m.y, m.w, m.h), (strip, top), k);
+        util::Monitor { id: WINDOW, name: String::new(), x, y, w, h, scale: m.scale, primary: false }
+    }
+    /// The screens were set up again. The window stays, or gets a new one when things have another size now.
+    fn keep_window(&mut self, mut w: Overlay) {
+        let place = self.window_place(self.st.main, Some((w.m.x, w.m.y)));
+        if place.scale * self.st.cfg.general.size / 100.0 == w.scale && (place.w, place.h) == (w.m.w, w.m.h) {
+            if (place.x, place.y) != (w.m.x, w.m.y) {
+                win::place(w.input, place.x, place.y, place.w, place.h);
+                w.moved(place.x, place.y);
+            }
+            return self.screens.push(w);
+        }
+        let front = wins::foreground() == w.input;
+        // Not without a new one, so that the settings never just vanish.
+        let Ok(new) = Overlay::window(&self.gfx, &self.st, &place) else { return self.screens.push(w) };
+        drop(w);
+        self.in_window = false;
+        if front && !self.run.hands_off {
+            win::focus(new.input);
+        }
+        self.screens.push(new);
+    }
+    /// The header of the window is being dragged.
+    pub fn move_window(&mut self, at: (i32, i32)) {
+        let id = util::monitor_at(self.last.0, self.last.1);
+        let Some(m) = util::monitors().into_iter().find(|m| m.id == id) else { return };
+        let (strip, top) = (self.level_strip(), self.st.cfg.bar.edge == Edge::Top);
+        let Some(s) = self.screens.iter_mut().find(|s| s.frame) else { return };
+        let strip = (strip * m.scale * s.scale / s.m.scale).round() as i32;
+        let (x, y) = crate::layout::keep_reach(at, s.m.w, (m.x, m.y, m.w, m.h), (strip, top), s.scale);
+        if (x, y) != (s.m.x, s.m.y) {
+            win::place(s.input, x, y, s.m.w, s.m.h);
+            s.moved(x, y);
+        }
+    }
+    fn window_active(&mut self, on: bool) {
+        self.in_window = on;
+        if on {
+            if self.soft {
+                self.close(false);
+            }
+            return self.sync_window();
+        }
+        if self.shown.menu.as_ref().is_some_and(|p| p.monitor == WINDOW) {
+            self.close_menu();
+        }
+        if self.soft {
+            self.window_field = self.st.field;
+        }
+        self.park();
+        if self.soft || self.idle() {
+            // What is typed now goes elsewhere.
+            self.set_field(None);
+        }
+    }
+    /// The settings make room for another panel, without going away.
+    fn park(&mut self) {
+        if self.shown.panel.as_ref().is_some_and(|p| p.monitor == WINDOW) {
+            if self.shown.menu.as_ref().is_some_and(|p| p.monitor == WINDOW) {
+                self.close_menu();
+            }
+            self.show_focus(None);
+            self.window_field = self.st.field;
+            self.shown.window = self.shown.panel.take();
+        }
+    }
+    /// They are the panel again as soon as they have the keyboard and nothing else is open.
+    pub fn sync_window(&mut self) {
+        if self.window().is_none() {
+            self.shown.window = None;
+            self.in_window = false;
+            if self.shown.panel.as_ref().is_some_and(|p| p.monitor == WINDOW) {
+                self.shown.panel = None;
+            }
+        } else if self.in_window && self.shown.panel.is_none() {
+            self.shown.panel = self.shown.window.take();
+            let field = self.window_field.take();
+            if self.st.field.is_none() {
+                self.set_field(field);
+            }
+        }
+    }
+    /// Only the user closes the settings.
+    pub fn close_settings(&mut self) {
+        let Some(n) = self.screens.iter().position(|s| s.frame) else { return };
+        if self.shown.menu.as_ref().is_some_and(|p| p.monitor == WINDOW) {
+            self.close_menu();
+        }
+        self.shown.tip = None;
+        if self.idle() {
+            // This also keeps what was typed.
+            self.set_field(None);
+        }
+        self.window_field = None;
+        let h = self.screens[n].input;
+        self.hover = self.hover.filter(|x| x.0 != h);
+        self.pointer = self.pointer.filter(|x| x.0 != h);
+        self.focus = self.focus.filter(|x| x.0 != h);
+        self.window_at = Some((self.screens[n].m.x, self.screens[n].m.y));
+        self.screens.remove(n);
+        self.sync_window();
+        self.dirty |= topic::VIEW;
+        self.later(Tick::Trim, 5000);
+    }
+
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if let What::Settings(page) = what {
+            return self.open_window(page, monitor);
+        }
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -2678,6 +2895,8 @@ impl App {
         if what != What::Start {
             self.st.start_folder = None;
         }
+        self.park();
+        let monitor = monitor.filter(|m| *m != WINDOW);
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -2732,7 +2951,7 @@ impl App {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
+                    if !self.ours(front) {
                         self.before = front;
                     }
                     win::focus(h);
@@ -2749,6 +2968,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.park();
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2857,6 +3077,10 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        if self.shown.panel.as_ref().is_some_and(|p| p.monitor == WINDOW) {
+            // Not for them to go: see `close_settings`.
+            return self.set_field(None);
+        }
         let Some(p) = self.shown.panel.take() else { return };
         self.cover();
         match p.what {
@@ -2864,8 +3088,11 @@ impl App {
             What::Start => self.theirs.closed(),
             _ => {}
         }
-        self.commit_field();
-        self.set_field(None);
+        // A preview comes and goes while somebody types in the settings.
+        if !(self.soft && self.in_window) {
+            self.commit_field();
+            self.set_field(None);
+        }
         self.st.start_folder = None;
         self.forget_password();
         self.st.only = None;
@@ -2903,7 +3130,7 @@ impl App {
     /// Return the keyboard to whoever had it, if it is still with us.
     fn hand_back(&mut self) {
         let mine = wins::foreground();
-        if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
+        if self.before != 0 && self.ours(mine) {
             // The window that was in front may be the one that was just closed.
             let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd));
             if let Some(w) = next {
@@ -2961,11 +3188,11 @@ impl App {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
+                    if !self.ours(front) {
                         self.before = front;
                     }
                     win::focus(h);
-                } else if self.before == 0 {
+                } else if self.before == 0 && monitor != WINDOW {
                     // The click that opened it brought us forward already.
                     self.before = self.st.active;
                 }
@@ -3180,6 +3407,7 @@ impl App {
     }
 
     fn tray_foreground(&mut self, settled: bool) {
+        let idle = self.idle();
         let Some(menu) = &mut self.tray_menu else { return };
         let front = wins::foreground();
         let foreground = if front == menu.input {
@@ -3198,6 +3426,8 @@ impl App {
             }
             tray_menu::Action::WaitForExit => self.later(Tick::TrayMenu, 120),
             tray_menu::Action::Clear => self.clear_tray_menu(),
+            // The settings have nothing to do with it, and somebody may be typing there.
+            tray_menu::Action::Close if idle => self.clear_tray_menu(),
             tray_menu::Action::Close => self.close(false),
             tray_menu::Action::Restore => {
                 let input = menu.input;
@@ -3511,7 +3741,7 @@ impl App {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
-            if let Some(p) = open {
+            if let Some(p) = open.filter(|p| p.monitor != WINDOW) {
                 self.open(p.what, Some(p.monitor), None);
             }
         }

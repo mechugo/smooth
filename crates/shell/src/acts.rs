@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{floats, grows_from, Slot};
+use crate::overlay::{floats, grows_from, Slot, WINDOW};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -143,9 +143,15 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if at.monitor == WINDOW => self.close_settings(),
             Act::Close => self.close(true),
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
+            Act::Minimize => {
+                if let Some(h) = self.window() {
+                    wins::minimize(h);
+                }
+            }
 
             Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
                 let w = What::Windows(id);
@@ -260,6 +266,10 @@ impl App {
                 let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
                 pids.sort_unstable();
                 pids.dedup();
+                if pids.contains(&std::process::id()) {
+                    // That is us, and the taskbar has to come back in good order.
+                    return self.quit();
+                }
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
                 if failed > 0 {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
@@ -940,7 +950,7 @@ impl App {
             }
             let (x, y, place) = screen.on_desktop(point, at.from);
             // Some programs open their menu with the left button too.
-            if c == tray::Click::Right || self.shown.panel.is_none() {
+            if c == tray::Click::Right || self.idle() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
             tray::click(&t, c, x, y, place);

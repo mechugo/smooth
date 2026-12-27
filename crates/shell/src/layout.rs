@@ -239,15 +239,26 @@ pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
     let x = if left { far(Edge::Left) } else { ctx.w - s.0 - far(Edge::Right) };
     rect(x, if top { far(Edge::Top) } else { ctx.h - s.1 - far(Edge::Bottom) }, s.0, s.1)
 }
+/// A menu at a point of the settings, which have no bar to keep clear of.
+pub fn pointed(ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
+    within(ctx, rect(x, if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y }, s.0, s.1))
+}
+/// The name of something in the settings: above it, or below where there is no room.
+pub fn beside(ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
+    let above = from.y - gap - s.1;
+    let y = if above < MARGIN { from.bottom() + gap } else { above };
+    rect((from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), y, s.0, s.1)
+}
+/// Where the window of the settings may be on a screen, by its top left corner: its header stays within reach.
+/// All of it in pixels of the desktop; `strip`: what the bar takes, and whether it is at the top.
+pub fn keep_reach(at: (i32, i32), w: i32, screen: (i32, i32, i32, i32), strip: (i32, bool), k: f32) -> (i32, i32) {
+    let (sx, sy, sw, sh) = screen;
+    let (side, head) = ((140.0 * k) as i32, (60.0 * k) as i32);
+    let (top, bottom) = if strip.1 { (sy + strip.0, sy + sh) } else { (sy, sy + sh - strip.0) };
+    (at.0.clamp(sx + side - w, (sx + sw - side).max(sx + side - w)), at.1.clamp(top, (bottom - head).max(top)))
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
-}
-/// The same, moved away from the middle, but never off the screen. Also returns how far that was possible.
-pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
-    let m = middle(ctx, s);
-    let within = |at: f32, room: f32| at.clamp(MARGIN, (room - MARGIN).max(MARGIN)).round();
-    let (x, y) = (within(m.x + by.0, ctx.w - m.w), within(m.y + by.1, ctx.h - m.h));
-    (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
 
 #[cfg(test)]
@@ -569,15 +580,6 @@ mod tests {
         }
     }
     #[test]
-    fn moved_settings_stay_on_the_screen() {
-        let (ctx, _) = screen(1366.0, 768.0);
-        let (r, by) = aside(ctx, (880.0, 620.0), (0.0, 0.0));
-        assert_eq!((r, by), (middle(ctx, (880.0, 620.0)), (0.0, 0.0)));
-        let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
-        assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
-        assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
-    }
-    #[test]
     fn titles_stand_next_to_the_icons_while_there_is_room() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
@@ -620,6 +622,23 @@ mod tests {
         assert_eq!(anchored(&What::Widget(Island::Apps), button, &rest), button);
     }
 
+    #[test]
+    fn the_settings_stay_within_reach() {
+        let screen = (0, 0, 1920, 1080);
+        let keep = |at, strip| keep_reach(at, 880, screen, strip, 1.0);
+        assert_eq!(keep((500, 200), (40, false)), (500, 200));
+        assert_eq!(keep((-5000, -300), (40, false)), (140 - 880, 0));
+        assert_eq!(keep((5000, 5000), (40, false)), (1780, 980));
+        assert_eq!(keep((0, 0), (40, true)), (0, 40));
+        let ctx = Ctx { apps: 0, monitor: 0, w: 880.0, h: 620.0 };
+        for y in [0.0, 300.0, 619.0] {
+            for s in [(200.0, 100.0), (200.0, 592.0)] {
+                let r = pointed(ctx, 870.0, y, s);
+                assert!(r.x >= MARGIN && r.right() <= 880.0 - MARGIN && r.y >= MARGIN && r.bottom() <= 620.0 - MARGIN, "{r:?}");
+            }
+            assert!(beside(ctx, rect(840.0, y, 32.0, 32.0), (90.0, 30.0), 9.0).y >= MARGIN);
+        }
+    }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {
         let (ctx, mut st) = screen(1366.0, 768.0);
