@@ -21,7 +21,7 @@ target\release\smooth.exe --try
 - **Settings are a window** like any other: they stay open, can be moved and minimised, and are in Alt+Tab.
 - **Apps in the background** behind an arrow, including those that do not send their icon to a new taskbar.
 - **Keyboard layout:** the language on the bar, a click takes the next one. It is there with two layouts or more.
-- **Buttons** for Task Manager and for the settings of Smooth.
+- **Buttons** for Task Manager and for the settings of Smooth, and *Show desktop* as a thin strip in the corner.
 - **Notifications come first** in the home panel, and the list shows up to seven.
 - **The pill rests** while it has nothing to say, and music in it is off until switched on.
 - **From the port:** height of the bar, size of the icons, a background along the whole edge, and a tidier app list.

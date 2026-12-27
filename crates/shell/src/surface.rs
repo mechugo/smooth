@@ -795,6 +795,12 @@ pub fn dress(cx: &Cx, glass: &Glass, style: &GlassStyle, what: &What) -> Result<
     use smooth_core::config::{Fill, Glass as Kind};
     let look = &cx.st.cfg.look;
     let bare = cx.st.cfg.bar.fill != Fill::Nothing;
+    if matches!(what, What::Island(i) if crate::views::bar::sliver(cx.st, *i)) {
+        // Only its line is to be seen.
+        let mut p = cx.st.pal;
+        (p.solid, p.rim, p.tint) = (p.solid.alpha(0.0), p.rim.alpha(0.0), (p.tint.0.alpha(0.0), p.tint.1.alpha(0.0)));
+        return glass.style(&GlassStyle::new(cx.gfx, smooth_compose::Backdrop::Solid, cx.scale, 0.0)?, &p);
+    }
     if !(bare || look.glass == Kind::Clear) || !matches!(what, What::Island(_)) {
         return glass.style(style, &cx.st.pal);
     }

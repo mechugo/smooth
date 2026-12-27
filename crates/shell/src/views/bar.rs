@@ -47,6 +47,12 @@ pub fn dims(st: &State) -> Dims {
 }
 /// What stays at the right end in the order of Windows, from left to right.
 pub const LAST: [Island; 4] = [Island::Pill, Island::Tray, Island::Status, Island::ShowDesktop];
+/// The button for the desktop in the order of Windows: no picture, only a strip in the very corner, with a line beside it.
+/// It fits between the clock and the edge of the screen.
+pub const SLIVER: f32 = 7.0;
+pub fn sliver(st: &State, i: Island) -> bool {
+    i == Island::ShowDesktop && st.cfg.bar.apps_at != smooth_core::config::AppsAt::Row
+}
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 const SHOT_GAP: f32 = 6.0;
@@ -307,6 +313,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::ShowDesktop if sliver(st, i) => {
+            return f.add(SLIVER, |ui, r| ui.p.fill(rect(r.x, r.h * 0.22, 1.0, r.h * 0.56), 0.0, c.faint));
+        }
         Island::ShowDesktop => return f.add(f.h, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

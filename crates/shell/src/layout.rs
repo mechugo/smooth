@@ -45,6 +45,7 @@ fn together(st: &State, mut items: Vec<Item<Island>>, ctx: &Ctx, grown: Option<(
 }
 /// The apps first, and the rest at the right end: what was added to the bar, the pill, the tray and the clock.
 fn like_windows(st: &State, items: Vec<Item<Island>>, ctx: &Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<Placed<Island>> {
+    let (corner, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.kind == Island::ShowDesktop);
     let (first, mut last): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.kind == Island::Apps);
     last.sort_by_key(|i| bar::LAST.iter().position(|l| *l == i.kind).map_or(0, |n| n + 1));
     let (mut placed, mut end) = sides(&first, &last, ctx.w, GAP, MARGIN, st.cfg.bar.apps_at == AppsAt::Left);
@@ -55,6 +56,8 @@ fn like_windows(st: &State, items: Vec<Item<Island>>, ctx: &Ctx, grown: Option<(
         placed.retain(|p| p.x + p.w + GAP <= from);
     }
     placed.extend(end);
+    // In the margin, where nothing has to make room for it.
+    placed.extend(corner.iter().map(|i| Placed { kind: i.kind, x: ctx.w - i.w, w: i.w }));
     placed
 }
 
@@ -300,8 +303,10 @@ mod tests {
                     st.cfg.bar.apps_at = at;
                     st.cfg.bar.order.push(Island::ShowDesktop);
                     let v = islands(&st, &sh, &mut ctx, grown);
-                    assert!(v.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x + 0.01), "{at:?} {grown:?} {v:?}");
-                    assert!(v[0].1.x >= MARGIN && v[v.len() - 1].1.right() <= w - MARGIN + 0.01, "{at:?} {grown:?} {v:?}");
+                    let corner = v.last().unwrap().1;
+                    assert_eq!((corner.w, corner.right()), (bar::SLIVER, w), "in the corner itself");
+                    assert!(v[..v.len() - 1].windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x + 0.01), "{at:?} {grown:?} {v:?}");
+                    assert!(v[0].1.x >= MARGIN && v[v.len() - 2].1.right() <= corner.x, "{at:?} {grown:?} {v:?}");
                     let apps = v.iter().find(|i| i.0 == Island::Apps).map(|i| i.1);
                     if grown.is_none() {
                         let r = apps.unwrap();
