@@ -76,8 +76,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
+    // In the order of Windows the button for the desktop is in the margin and takes nothing from anybody.
+    let aside = |i: Island| i == Island::ShowDesktop && st.cfg.bar.apps_at != AppsAt::Row;
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
+        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps && !aside(i.kind)).map(|i| i.w + GAP).sum();
         let (least, room) = (10.0 + d.slot, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, d.slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
@@ -85,7 +87,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
         let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
-        let Some(out) = items.iter().filter(|i| !i.kind.fixed()).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
+        let Some(out) = items.iter().filter(|i| !i.kind.fixed() && !aside(i.kind)).max_by_key(|i| far(i)).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
