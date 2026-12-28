@@ -205,7 +205,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
 }
 
 /// Add those that Explorer knows and we do not. Returns whether there were any.
-fn complete(list: &mut Vec<Icon>, known: Vec<Known>, image: impl Fn(&Known) -> Option<Pixels>) -> bool {
+fn complete(list: &mut Vec<Icon>, known: Vec<Known>, mut image: impl FnMut(&Known) -> Option<Pixels>) -> bool {
     let mut more = false;
     for k in known {
         let at = list.iter().position(|i| (i.hwnd, i.uid) == (k.hwnd, k.uid));
@@ -494,13 +494,22 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 // Soon after the start, once those that answer have done so, and now and then later.
                 let due = HOST.with_borrow_mut(|h| {
-                    h.as_mut().is_some_and(|h| {
-                        h.ticks += 1;
-                        h.ticks == 2 || h.ticks % 15 == 0
-                    })
+                    let h = h.as_mut()?;
+                    h.ticks += 1;
+                    // Those that are complete already.
+                    (h.ticks == 2 || h.ticks % 15 == 0).then(|| h.icons.iter().filter(|i| i.image.is_some() || i.hidden).map(|i| (i.hwnd, i.uid)).collect::<Vec<_>>())
                 });
-                // Explorer may send us something while it answers, so nothing is held on to here.
-                let known = explorer().filter(|_| due).map(known_tray::list).unwrap_or_default();
+                // Explorer and the owners of the icons may send us something while they answer, so nothing is held on to here.
+                let mut known = due.and_then(|have| Some((have, explorer()?))).map_or(vec![], |(have, e)| {
+                    let mut v = known_tray::list(e);
+                    v.retain(|k| !have.contains(&(k.hwnd, k.uid)));
+                    v
+                });
+                let mut pictures = std::collections::HashMap::new();
+                known.retain(|k| {
+                    let p = image::from_hicon(HICON(k.hicon as _)).or_else(|| crate::wins::icon(k.hwnd));
+                    p.map(|p| pictures.insert((k.hwnd, k.uid), p)).is_some()
+                });
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
@@ -508,7 +517,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     let gone = n != host.icons.len();
-                    let more = complete(&mut host.icons, known, |k| image::from_hicon(HICON(k.hicon as _)).or_else(|| crate::wins::icon(k.hwnd)));
+                    let more = complete(&mut host.icons, known, |k| pictures.remove(&(k.hwnd, k.uid)));
                     (gone || more).then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
