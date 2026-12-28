@@ -24,6 +24,7 @@ target\release\smooth.exe --try
 - **Buttons** for Task Manager and for the settings of Smooth, and *Show desktop* as a thin strip in the corner.
 - **Notifications come first** in the home panel, and the list shows up to seven.
 - **The pill rests** while it has nothing to say, and music in it is off until switched on.
+- **Icons of Store apps** without the coloured square Windows 10 puts behind them, where the app has such a picture.
 - **From the port:** height of the bar, size of the icons, a background along the whole edge, and a tidier app list.
 - **Updates are off,** because an official one would replace this version.
 
