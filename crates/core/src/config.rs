@@ -226,6 +226,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     Desktops,
+    TaskManager,
+    Settings,
     ShowDesktop,
 }
 
@@ -245,6 +247,8 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::Desktops,
+        Island::TaskManager,
+        Island::Settings,
         Island::ShowDesktop,
     ];
     /// Those that measure the computer.
@@ -495,7 +499,11 @@ pub struct Bar {
     pub reserve_space: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
+    /// How thick the pill is, in the same units. The other islands follow it.
+    pub height: f32,
     pub backing: Backing,
+    /// That strip is in one colour, as the taskbar of Windows, and not of glass.
+    pub solid: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -765,6 +773,7 @@ impl Bar {
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        self.height = if self.height.is_finite() { self.height.clamp(Bar::HEIGHT.0, Bar::HEIGHT.1).round() } else { 46.0 };
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -823,6 +832,7 @@ impl Profile {
 
 impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
+    pub const HEIGHT: (f32, f32) = (34.0, 60.0);
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const GROWTH_MIN: f32 = 1.1;
@@ -1145,7 +1155,9 @@ impl Default for Bar {
             on_alert: false,
             reserve_space: true,
             distance: 8.0,
+            height: 46.0,
             backing: Backing::Off,
+            solid: false,
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
@@ -1392,8 +1404,41 @@ impl Config {
         if let Some(monday) = t.get("general").filter(|g| g.get("week").is_none()).and_then(|g| g.get("week_starts_monday")?.as_bool()) {
             c.general.week = if monday { Week::Monday } else { Week::Sunday };
         }
+        if let Some(old) = t.get("bar").and_then(|b| b.as_table()).filter(|b| b.contains_key("apps_at")) {
+            c.take_over_first(old);
+        }
         c.repair();
         c
+    }
+    /// The version for Windows 10 had options of its own up to 0.6. What was chosen there looks the same with those of today.
+    fn take_over_first(&mut self, old: &toml::Table) {
+        use Island::*;
+        let word = |k: &str| old.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let number = |k: &str| old.get(k).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))).map(|v| v as f32);
+        let yes = |k: &str, usual: bool| old.get(k).and_then(|v| v.as_bool()).unwrap_or(usual);
+        let bar = &mut self.bar;
+        if word("fill") != "nothing" {
+            // The strip was as thick as that, and is a little thicker than the pill.
+            (bar.distance, bar.height) = (0.0, number("height").unwrap_or(30.0) - 4.0);
+            (bar.backing, bar.solid) = (Backing::Always, word("fill") != "blur");
+        }
+        bar.icon_size = number("icon").unwrap_or(18.0);
+        if word("apps_at") != "row" {
+            // The clock came last, and next to it what could not be moved.
+            let all: Vec<Island> = bar.islands().collect();
+            let own = [Pill, Apps, Status, Tray, TaskManager, Settings, ShowDesktop];
+            let corner = all.contains(&ShowDesktop).then_some(ShowDesktop);
+            let right = all.iter().copied().filter(|i| !own.contains(i)).chain([Pill, Tray, TaskManager, Settings, Status]).chain(corner).collect();
+            let (left, middle) = if word("apps_at") == "left" { (vec![Apps], vec![]) } else { (vec![], vec![Apps]) };
+            (bar.left, bar.order, bar.right) = (left, middle, right);
+        }
+        bar.tray_arrow = true;
+        self.pill.music = yes("media", false);
+        self.pill.at_rest = match (yes("pill_rests", true), yes("greeting", true)) {
+            (true, _) => AtRest::Nothing,
+            (_, false) => AtRest::Dot,
+            _ => AtRest::Greeting,
+        };
     }
     /// Without ours, those of Windows are all there is.
     pub fn hides_banners(&self) -> bool {
@@ -1491,6 +1536,21 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_first_version_for_windows_10_looks_the_same() {
+        use Island::*;
+        let c = Config::parse(
+            "[bar]\nheight = 40.0\nicon = 26.0\nfill = 'solid'\norder = ['tray', 'status', 'cpu', 'pill', 'apps', 'show-desktop']\napps_at = 'middle'\nmedia = true\npill_rests = true\n",
+        );
+        assert_eq!((&c.bar.order[..], &c.bar.left[..]), (&[Apps][..], &[][..]));
+        assert_eq!(c.bar.right, [Cpu, Pill, Tray, TaskManager, Settings, Status, ShowDesktop]);
+        assert_eq!((c.bar.height, c.bar.distance, c.bar.icon_size, c.bar.backing, c.bar.solid), (36.0, 0.0, 26.0, Backing::Always, true));
+        assert!(c.pill.music && c.pill.at_rest == AtRest::Nothing && c.bar.tray_arrow);
+        let kept = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(kept, c, "once is enough");
+        assert_eq!(Config::parse("[bar]\napps_at = 'left'\nfill = 'nothing'").bar.left, [Apps]);
+        assert_eq!(Config::parse("").bar.height, 46.0);
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

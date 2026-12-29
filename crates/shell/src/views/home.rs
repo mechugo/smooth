@@ -21,7 +21,7 @@ const EVENTS: usize = 4;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.notifications, Tab::Notes), (h.todo, Tab::Todo), (h.stash, Tab::Stash)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 fn has_lyrics(st: &State) -> bool {
     st.cfg.pill.lyrics && st.music().is_some()

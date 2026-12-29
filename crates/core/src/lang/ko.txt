@@ -950,3 +950,5 @@ km/h = km/h
 20 s = 20초
 Auto = 자동
 Minimise = 최소화
+Height of the bar = 바 높이
+In one colour = 단색으로

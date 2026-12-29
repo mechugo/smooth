@@ -957,3 +957,5 @@ km/h = كم/س
 20 s = 20 ث
 Auto = تلقائي
 Minimise = تصغير
+Height of the bar = ارتفاع الشريط
+In one colour = بلون واحد

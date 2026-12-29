@@ -953,3 +953,5 @@ km/h = กม./ชม.
 Auto = อัตโนมัติ
 Every app = ทุกแอป
 Minimise = ย่อเล็กสุด
+Height of the bar = ความสูงของแถบ
+In one colour = สีเดียว

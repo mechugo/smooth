@@ -957,3 +957,5 @@ km/h = km/h
 20 s = 20 ثانیه
 Auto = خودکار
 Minimise = کوچک کردن
+Height of the bar = ارتفاع نوار
+In one colour = به یک رنگ

@@ -949,3 +949,5 @@ km/h = km/h
 20 s = 20 mp
 Auto = Auto
 Minimise = Kis méret
+Height of the bar = A sáv magassága
+In one colour = Egyszínű

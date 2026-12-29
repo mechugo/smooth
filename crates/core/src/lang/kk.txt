@@ -953,3 +953,5 @@ km/h = км/сағ
 Auto = Авто
 Every app = Әр қолданба
 Minimise = Қайыру
+Height of the bar = Жолақтың биіктігі
+In one colour = Бір түсті

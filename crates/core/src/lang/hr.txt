@@ -955,3 +955,5 @@ km/h = km/h
 Auto = Auto
 Every app = Sve aplikacije
 Minimise = Minimiziraj
+Height of the bar = Visina trake
+In one colour = U jednoj boji

@@ -953,3 +953,5 @@ km/h = km/u
 Auto = Auto
 Every app = Elke app
 Minimise = Minimaliseren
+Height of the bar = Hoogte van de balk
+In one colour = In één kleur

@@ -962,6 +962,7 @@ impl App {
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
+            Slide::Height => self.set(|c| c.bar.height = (Bar::HEIGHT.0 + (Bar::HEIGHT.1 - Bar::HEIGHT.0) * v).round()),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -972,7 +973,7 @@ impl App {
                 let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
             }
             // And so are the windows that end above the bar.
-            (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
+            (Slide::Distance | Slide::Height | Slide::Size, _) => self.later(Tick::Settled, 300),
             (Slide::Volume, _) if self.st.cfg.quick.chime => {
                 let _ = self.to.audio.send(audio::Cmd::Chime);
             }
@@ -1138,7 +1139,7 @@ impl App {
             _ => {}
         }
         let island = self.screens[n].surface(slot).and_then(|s| if let What::Island(i) = s.what { Some(i) } else { None });
-        let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard))));
+        let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)) | Act::Keyboard(_)));
         if island == Some(Island::Desktops) || island.is_some() && !keyboard && self.st.cfg.bar.scrolling == Scrolling::Desktops {
             // Down is on to the next one, as in a list.
             let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());

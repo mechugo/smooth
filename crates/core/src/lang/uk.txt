@@ -953,3 +953,5 @@ km/h = км/год
 Auto = Авто
 Every app = Усі
 Minimise = Згорнути
+Height of the bar = Висота панелі
+In one colour = Одним кольором

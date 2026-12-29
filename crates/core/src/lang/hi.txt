@@ -948,3 +948,5 @@ km/h = किमी/घं
 Auto = स्वतः
 Every app = सभी ऐप्स
 Minimise = छोटा करें
+Height of the bar = बार की ऊँचाई
+In one colour = एक ही रंग में

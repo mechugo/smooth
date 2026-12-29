@@ -951,3 +951,5 @@ km/h = কিমি/ঘ
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
 Minimise = মিনিমাইজ করুন
+Height of the bar = বারের উচ্চতা
+In one colour = এক রঙে

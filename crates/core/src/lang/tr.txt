@@ -952,3 +952,5 @@ km/h = km/h
 20 s = 20 sn
 Auto = Otomatik
 Minimise = Simge durumuna küçült
+Height of the bar = Çubuğun yüksekliği
+In one colour = Tek renk

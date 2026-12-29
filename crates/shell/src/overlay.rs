@@ -467,7 +467,7 @@ impl Overlay {
             done = done.and(s.redo(&cx, &self.style));
         }
         if let Some(b) = &self.band {
-            b.style(&self.style, &st.pal)?;
+            self.lay(b, st)?;
         }
         self.target = None;
         if let Some((l, _)) = self.line.take() {
@@ -501,7 +501,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
+        let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::thick(st)) * self.scale).round() as i32);
         (r.left, r.top, r.right, r.bottom)
     }
     pub fn forget_strip(&mut self) {
@@ -542,12 +542,23 @@ impl Overlay {
         }
         self.feeler.SetIsVisible(live)
     }
+    /// What the strip behind the bar is made of.
+    fn lay(&self, band: &Glass, st: &State) -> Result<()> {
+        if !st.cfg.bar.solid || st.contrast.is_some() {
+            return band.style(&self.style, &st.pal);
+        }
+        // The colours of the Windows taskbar.
+        let mut pal = st.pal;
+        pal.solid = smooth_core::color::rgb(if pal.dark { 0x101010 } else { 0xeeeeee });
+        pal.tint = (pal.solid, pal.solid);
+        band.style(&GlassStyle::new(&self.gfx, Backdrop::Solid, self.scale, (0.0, 0.0), self.edge.inward(-1.0))?, &pal)
+    }
     /// One strip of glass with everything on it, or a piece for each island.
     fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
         let (whole, time) = (self.whole(st), motion.popover());
         if whole && self.band.is_none() {
             let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
-            b.style(&self.style, &st.pal)?;
+            self.lay(&b, st)?;
             b.flat()?;
             self.bars.Children()?.InsertAtBottom(&b.root)?;
             self.band = Some(b);
@@ -565,7 +576,7 @@ impl Overlay {
         if self.side != Side::Gone {
             for (i, s) in &self.bar {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
-                let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
+                let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::thick(st) && held != Some(*i);
                 s.glass.bare(whole && flat, time)?;
             }
         }
@@ -639,7 +650,7 @@ impl Overlay {
         self.depth = layout::strip(st);
         if self.whole(st) {
             let (x, y) = edge.inward(-layout::sink(st));
-            for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H) {
+            for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::thick(st)) {
                 *r = r.offset(x, y);
             }
         }
@@ -1115,7 +1126,7 @@ impl Overlay {
         if i == Island::Pill && self.edge.upright() {
             // All of its place in the column, or the pill would lie down and get up again under a pointer that is still.
             let half = views::bar::pill_slot(st, &self.gfx.shared) / 2.0;
-            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::PILL_H);
+            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::thick(st));
         }
         if from < margin {
             from = 0.0;
@@ -1206,7 +1217,7 @@ impl Overlay {
                 }
                 // Out in the corner it is the button next to it that is meant.
                 let ((at, _), (len, deep)) = (self.edge.turn((x - f.rect.x, y - f.rect.y)), self.edge.turn((f.rect.w, f.rect.h)));
-                let inside = if self.edge.upright() { deep.min(views::bar::PILL_H) } else { deep } / 2.0;
+                let inside = if self.edge.upright() { deep.min(views::bar::thick(st)) } else { deep } / 2.0;
                 let at = if (0.0..len).contains(&at) { at } else { at.clamp(inside, (len - inside).max(inside)) };
                 let r = self.edge.place((f.rect.w, f.rect.h), Seat { at, off: inside, ..Default::default() });
                 Some((r.x, r.y))
@@ -1263,7 +1274,7 @@ impl Overlay {
     /// Where an island goes to be over the edge of the screen, `pull` pixels to the side. A pill that lies on an upright bar
     /// is deeper than all others.
     fn away(&self, st: &State, r: Rect, pull: f32, scale: f32) -> Away {
-        let far = if self.edge.upright() { r.w.max(views::bar::PILL_H) + 22.0 } else { 68.0 } + st.cfg.bar.distance;
+        let far = if self.edge.upright() { r.w.max(views::bar::thick(st)) + 22.0 } else { 68.0 } + st.cfg.bar.distance;
         let ((x, y), (dx, dy)) = (self.edge.inward(-far * self.scale), self.edge.turn((pull, 0.0)));
         Away { x: x + dx, y: y + dy, scale }
     }

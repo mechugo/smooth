@@ -954,3 +954,5 @@ km/h = km/h
 20 s = 20 s
 Auto = Auto
 Minimise = Réduire
+Height of the bar = Hauteur de la barre
+In one colour = D’une seule couleur

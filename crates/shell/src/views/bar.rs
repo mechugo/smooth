@@ -20,6 +20,19 @@ use smooth_platform::tray::Pace;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// How thick the pill is, and the islands next to it. The numbers above are those without a wish of the user.
+pub fn thick(st: &State) -> f32 {
+    st.cfg.bar.height
+}
+pub fn thin(st: &State) -> f32 {
+    (st.cfg.bar.height * H / PILL_H).round()
+}
+/// In the corner of a strip along the edge the button for the desktop has no picture, only a line, as in Windows.
+pub const SLIVER: f32 = 7.0;
+pub fn sliver(st: &State) -> bool {
+    let b = &st.cfg.bar;
+    b.right.last() == Some(&Island::ShowDesktop) && b.backing == smooth_core::config::Backing::Always && b.distance == 0.0 && !b.edge.upright()
+}
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
@@ -46,9 +59,9 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
         let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
         let h = match i {
-            Island::Pill if down => PILL_H,
+            Island::Pill if down => thick(st),
             Island::Pill => pill_height(st, ctx.monitor),
-            _ => H,
+            _ => thin(st),
         };
         Flow { ui, sh, c: st.pal, x: 0.0, h, down }
     }
@@ -114,20 +127,20 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: thick(st), down: true };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: thick(st), down: false };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
     match st.pill(monitor) {
         Pill::Toast => 62.0,
-        _ => PILL_H,
+        _ => thick(st),
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -147,7 +160,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::TaskManager | Island::Settings => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -260,6 +273,8 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::TaskManager => Some((tr("Task Manager").into(), Act::Url(smooth_platform::util::system("taskmgr.exe")))),
+        Island::Settings => Some((super::settings::island_name(i).into(), Act::Toggle(What::Settings(Page::General)))),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -509,7 +524,7 @@ fn edge(st: &State) -> Edge {
 }
 /// The middle of a slot, so long along the bar and so deep.
 fn cell(slot: Rect, edge: Edge, long: f32, deep: f32) -> Rect {
-    let (w, h) = edge.turn((long, deep));
+    let (w, h) = edge.turn((long, deep.min(edge.turn((slot.w, slot.h)).1)));
     slot.center(w, h)
 }
 
@@ -628,7 +643,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
-        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::ShowDesktop if sliver(st) => return f.add(SLIVER, |ui, r| ui.p.fill(rect(r.x, r.h * 0.2, 1.0, r.h * 0.6), 0.0, c.faint)),
+        Island::ShowDesktop => return f.add(f.h, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::TaskManager => return f.add(f.h, |ui, r| ui.p.icon(g::SPEED, r, 17.0, c.text)),
+        Island::Settings => return f.add(f.h, |ui, r| ui.p.icon(g::SETTINGS, r, 17.0, c.text)),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -654,7 +672,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             if let Some(l) = st.keyboard.layout() {
-                chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
+                // Between two there is nothing to choose.
+                let act = match &st.keyboard.layouts[..] {
+                    [a, b] => Act::Keyboard(if a.id == l.id { b.id } else { a.id }),
+                    _ => Act::Open(What::Menu(Menu::Keyboard)),
+                };
+                chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), act, &mut |f| {
                     // As wide as the widest of them, so that the clock stays where it is.
                     let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
@@ -1174,7 +1197,7 @@ pub fn music_color(st: &State) -> Color {
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
     let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    Some(rect(SHOT_GAP, (thick(st) - SHOT_H) / 2.0, w, SHOT_H))
 }
 
 /// How wide a key of the music is, and what is before the title.

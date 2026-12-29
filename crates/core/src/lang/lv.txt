@@ -954,3 +954,5 @@ km/h = km/h
 Auto = Auto
 Every app = Visas lietotnes
 Minimise = Minimizēt
+Height of the bar = Joslas augstums
+In one colour = Vienā krāsā

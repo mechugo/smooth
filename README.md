@@ -1,3 +1,38 @@
+# Smooth for Windows 10
+
+[Smooth](https://github.com/fursonek/smooth) by [fursonek](https://github.com/fursonek) replaces the Windows taskbar and Start menu, and is made for Windows 11. This is an unofficial version of **0.7.1** for **Windows 10** (22H2, x64), with a bar that can look and work like the Windows taskbar.
+
+It began with the port of 0.4.1 by [abdul-muqeet2k](https://github.com/abdul-muqeet2k/smooth-windows10). Since 0.7 the original has live glass on Windows 10 itself, and a good part of what this version had, so there is less of it here. Tested on one PC: build 19045, one screen at 100%.
+
+## Build and run
+
+There is no download yet. With [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
+
+```
+cargo build --release --locked -p smooth-shell
+target\release\smooth.exe --try
+```
+
+`--try` runs beside the normal taskbar and takes no keys. Without it Smooth takes the place of the taskbar; `--quit` ends it and brings the taskbar back, `--restore` does so if anything ever goes wrong, and `--install` installs it for the current user.
+
+## What is different from Smooth 0.7.1
+
+- **Settings are a window** like any other: they can be minimised, other windows can cover them, and they are on the bar and in Alt+Tab.
+- **Apps in the background:** those that do not send their icon to a new taskbar are there too, and so is the icon for removing a drive while one is plugged in.
+- **The strip behind the bar in one colour,** and the **height of the bar** (*Settings → Bar*).
+- **Buttons** for Task Manager and for the settings of Smooth (*Settings → Islands*).
+- ***Show desktop* is a thin line** in the corner when the bar is a strip without distance from the edge.
+- **Keyboard layout:** with two of them, a click on the language takes the other one.
+- **Notifications come first** in the home panel.
+- **Updates are off** on Windows 10, because an official one would replace this version.
+- Settings of the 0.6.0 version from here are taken over.
+
+Problems with this version belong [here](https://github.com/mechugo/smooth/issues), not with the original project. Licence: GPL-3.0, as the original.
+
+---
+
+*The original readme follows.*
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>

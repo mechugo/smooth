@@ -949,3 +949,5 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Minimise = Свернуть
+Height of the bar = Высота панели
+In one colour = Одним цветом

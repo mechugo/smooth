@@ -950,3 +950,5 @@ km/h = km/h
 Auto = Auto
 Every app = Toate aplicațiile
 Minimise = Minimizare
+Height of the bar = Înălțimea barei
+In one colour = Într-o singură culoare

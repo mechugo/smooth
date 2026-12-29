@@ -954,3 +954,5 @@ km/h = km/h
 Auto = Auto
 Every app = Vse aplikacije
 Minimise = Pomanjšaj
+Height of the bar = Višina vrstice
+In one colour = V eni barvi

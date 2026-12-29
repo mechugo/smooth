@@ -952,3 +952,5 @@ km/h = km/t
 Auto = Auto
 Every app = Alle apps
 Minimise = Minimer
+Height of the bar = Bjælkens højde
+In one colour = I én farve

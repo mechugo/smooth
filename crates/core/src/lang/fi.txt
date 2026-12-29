@@ -953,3 +953,5 @@ km/h = km/h
 Auto = Auto
 Every app = Kaikki sovellukset
 Minimise = Pienennä
+Height of the bar = Palkin korkeus
+In one colour = Yksivärinen

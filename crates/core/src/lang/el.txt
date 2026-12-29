@@ -952,3 +952,5 @@ km/h = χλμ/ώ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
 Minimise = Ελαχιστοποίηση
+Height of the bar = Ύψος της γραμμής
+In one colour = Σε ένα χρώμα

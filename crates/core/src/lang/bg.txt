@@ -955,3 +955,5 @@ km/h = км/ч
 Auto = Авто
 Every app = Всички приложения
 Minimise = Минимизиране
+Height of the bar = Височина на лентата
+In one colour = В един цвят

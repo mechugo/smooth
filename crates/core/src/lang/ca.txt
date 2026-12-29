@@ -956,3 +956,5 @@ km/h = km/h
 Auto = Auto
 Every app = Totes
 Minimise = Minimitza
+Height of the bar = Alçada de la barra
+In one colour = D'un sol color
