@@ -197,13 +197,20 @@ fn tiles_height(n: usize, (cols, h): (usize, f32)) -> f32 {
         rows => rows as f32 * (h + 8.0) + 4.0,
     }
 }
+/// Room for the mixer without being asked for more, and what its heading and the gap below it take of that.
+const MIXER: f32 = 2.0 * (SMALL.1 + 8.0) + 4.0;
+const MIXER_EDGES: f32 = 28.0 + 12.0;
+/// Do all programs with sound fit into the mixer as it is?
+fn mixer_overflows(st: &State) -> bool {
+    MIXER_EDGES + session_height(st) > tiles_height(tiles(st, false).len(), SMALL).max(MIXER)
+}
 fn small_height(st: &State) -> f32 {
     let h = tiles_height(tiles(st, false).len(), SMALL);
     // The mixer takes their place, and has to fit into it.
-    if st.mixer {
-        h.max(tiles_height(8, SMALL))
-    } else {
-        h
+    match st.mixer {
+        true if st.cfg.quick.tall_mixer => h.max(MIXER).max(MIXER_EDGES + session_height(st)),
+        true => h.max(MIXER),
+        false => h,
     }
 }
 
@@ -227,7 +234,13 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st)
+            let h = PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st);
+            // With many programs it ends below the edge of the screen, and the rest scrolls.
+            if st.mixer && st.cfg.quick.tall_mixer {
+                h.min(crate::layout::room(st, ctx))
+            } else {
+                h
+            }
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
@@ -491,7 +504,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let all = small_height(st);
     let mut area = a.cut_top(all.min((a.h - drives_height(st) - foot_height(st)).max(SMALL.1)));
     if st.mixer {
-        ui.text(label, area.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        let mut head = area.cut_top(28.0).inset(4.0, 0.0);
+        let tall = st.cfg.quick.tall_mixer;
+        if mixer_overflows(st) {
+            let b = ui.icon_button(head.cut_right(28.0).center(28.0, 28.0), if tall { g::REDUCE } else { g::ENLARGE }, tr("Enlarge"), Act::Set(Rc::new(|c| c.quick.tall_mixer ^= true)));
+            b.role = Role::Toggle(tall);
+            b.tip = Some(tr("Enlarge").into());
+        }
+        ui.text(label, head, 12.5, 600, c.dim);
         area.cut_bottom(12.0);
         ui.out.body = Some((area, session_height(st)));
     } else if area.h < all - 1.0 {
@@ -942,6 +962,29 @@ mod tests {
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+    #[test]
+    fn a_tall_mixer_shows_all_programs_and_stays_on_the_screen() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (easel, mut st) = (Easel::new(), state());
+        st.mixer = true;
+        let mut look = |n: usize, tall: bool, height: f32| {
+            let one = |n: usize| smooth_platform::audio::Session { exe: format!("{n}.exe"), volume: 0.5, muted: false, playing: true };
+            (st.sound.sessions, st.cfg.quick.tall_mixer) = ((0..n).map(one).collect(), tall);
+            let ctx = screen(height);
+            let s = size(&st, ctx, Quick::Main);
+            let out = easel.draw(&st, ctx, s, |ui| draw(ui, Quick::Main));
+            let (list, all) = out.body.unwrap();
+            (s.1, list.h >= all, out.spots.iter().any(|s| s.label == tr("Enlarge")), crate::layout::room(&st, ctx))
+        };
+        assert_eq!((look(2, false, 1080.0).1, look(2, false, 1080.0).2), (true, false), "two fit, so there is nothing to ask for");
+        let (short, fits, button, _) = look(6, false, 1080.0);
+        assert!(!fits && button);
+        let (tall, fits, button, _) = look(6, true, 1080.0);
+        assert!(fits && button && tall == short + 4.0 * 56.0, "{short} {tall}");
+        let (tall, fits, _, room) = look(30, true, 1080.0);
+        assert!(!fits && tall == room);
+        assert!(look(30, true, 600.0).0 <= 600.0);
     }
     #[test]
     fn project_opens_the_windows_chooser_and_offers_display_settings() {

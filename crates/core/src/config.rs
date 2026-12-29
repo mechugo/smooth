@@ -928,6 +928,8 @@ pub struct QuickCfg {
     pub chime: bool,
     /// What can be pulled out, while there is something.
     pub drives: bool,
+    /// The volume mixer takes the room it needs, to show all programs at once.
+    pub tall_mixer: bool,
 }
 
 impl QuickCfg {
@@ -1208,6 +1210,7 @@ impl Default for QuickCfg {
             all_screens: false,
             chime: false,
             drives: true,
+            tall_mixer: false,
         }
     }
 }

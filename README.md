@@ -24,6 +24,7 @@ target\release\smooth.exe --try
 - ***Show desktop* is a thin line** in the corner when the bar is a strip without distance from the edge.
 - **Keyboard layout:** with two of them, a click on the language takes the other one.
 - **Notifications come first** in the home panel.
+- **A larger volume mixer:** a button in it makes room for all programs with sound, and it stays that way.
 - **Updates are off** on Windows 10, because an official one would replace this version.
 - Settings of the 0.6.0 version from here are taken over.
 
