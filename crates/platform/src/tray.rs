@@ -1,6 +1,7 @@
 //! Notification-area icons. Programs send them to whatever window is called `Shell_TrayWnd`;
 //! this one stands in front of Explorer's, keeps a copy, and passes every message on.
 use crate::image::{self, Pixels};
+use crate::known_tray::{self, Known};
 use crate::util::{hwnd, id, text};
 use crate::Post;
 use smooth_core::config::tray_key;
@@ -30,6 +31,8 @@ pub struct Icon {
     pub hidden: bool,
     callback: u32,
     version: u32,
+    /// From Explorer's list, where a GUID is not to be seen.
+    bare: bool,
 }
 
 impl Icon {
@@ -51,11 +54,15 @@ impl Icon {
     }
 }
 
+fn for_drives(window: isize, uid: u32) -> bool {
+    known_tray::removes_drives(&crate::wins::class(hwnd(window)), uid)
+}
 fn pin_key(r: &Request, by_guid: bool) -> String {
-    if by_guid {
+    let h = hwnd(r.hwnd);
+    // This one can come with its GUID and, from Explorer's list, without.
+    if by_guid && !for_drives(r.hwnd, r.uid) {
         return format!("guid:{:032x}", r.guid);
     }
-    let h = hwnd(r.hwnd);
     if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
         return tray_key(&format!("app:{}", crate::util::file_stem(&path).to_lowercase()), r.uid);
     }
@@ -195,7 +202,11 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
     // A program may have an icon named by GUID and one by number, with the same number in both. Only when a change fits none
     // of them is it for the one whose GUID was left out this time.
     let same = |i: &Icon| guid == 0 && r.what != ADD && (i.hwnd, i.uid) == (r.hwnd, r.uid);
-    let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same));
+    let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same)).or_else(|| {
+        let at = list.iter().position(|i| guid != 0 && r.hwnd != 0 && i.bare && (i.hwnd, i.uid) == (r.hwnd, r.uid))?;
+        (list[at].guid, list[at].bare) = (guid, false);
+        Some(at)
+    });
     match r.what {
         DELETE => at.map(|i| {
             removed(list.remove(i));
@@ -250,6 +261,51 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
 fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> bool {
     let all = NIF_MESSAGE.0 | NIF_ICON.0;
     r.hwnd != 0 && r.flags & all == all && apply(list, &Request { what: ADD, ..r.clone() }, image, drop) == Some(true)
+}
+
+/// Add those that Explorer knows and we do not. Returns whether there were any.
+fn complete(list: &mut Vec<Icon>, known: Vec<Known>, mut image: impl FnMut(&Known) -> Option<Pixels>) -> bool {
+    let mut more = false;
+    for k in known {
+        let at = list.iter().position(|i| (i.hwnd, i.uid) == (k.hwnd, k.uid));
+        if at.is_some_and(|i| list[i].image.is_some() || list[i].hidden) {
+            continue;
+        }
+        let Some(p) = image(&k) else { continue };
+        more = true;
+        match at {
+            Some(i) => list[i].image = Some(p.into()),
+            None => {
+                let r = Request {
+                    what: ADD,
+                    hwnd: k.hwnd,
+                    uid: k.uid,
+                    flags: 0,
+                    callback: 0,
+                    hicon: 0,
+                    tip: String::new(),
+                    state: 0,
+                    mask: 0,
+                    info: String::new(),
+                    version: 0,
+                    title: String::new(),
+                    guid: 0,
+                };
+                list.push(Icon {
+                    hwnd: k.hwnd,
+                    uid: k.uid,
+                    pin_key: pin_key(&r, false),
+                    tip: k.tip,
+                    image: Some(p.into()),
+                    callback: k.callback,
+                    version: k.version,
+                    bare: true,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    more
 }
 
 /// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
@@ -375,6 +431,8 @@ struct Host {
     asked: Asked,
     /// How many of `CALLS` are over.
     calls: usize,
+    /// How often the clock has ticked, every two seconds.
+    ticks: u32,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -752,11 +810,34 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                     back = first == Some(h);
                 }
+                // Soon after the start, once those that answer have done so, and now and then later.
+                let due = HOST.with_borrow_mut(|h| {
+                    let h = h.as_mut()?;
+                    h.ticks += 1;
+                    // Those that are complete already.
+                    (h.ticks == 2 || h.ticks % 15 == 0).then(|| h.icons.iter().filter(|i| i.image.is_some() || i.hidden).map(|i| (i.hwnd, i.uid)).collect::<Vec<_>>())
+                });
+                let mut unplugged = false;
+                // Explorer and the owners of the icons may send us something while they answer, so nothing is held on to here.
+                let mut known = due.and_then(|have| Some((have, explorer()?))).map_or(vec![], |(have, e)| {
+                    let (mut v, all) = known_tray::list(e);
+                    // Its window stays when the last drive is gone, so that says nothing. One that came just now is no older than the list.
+                    unplugged = all && have.iter().any(|i| for_drives(i.0, i.1)) && !v.iter().any(|k| for_drives(k.hwnd, k.uid));
+                    v.retain(|k| !have.contains(&(k.hwnd, k.uid)));
+                    v
+                });
+                let mut pictures = HashMap::new();
+                known.retain(|k| {
+                    let p = image::from_hicon(HICON(k.hicon as _)).or_else(|| crate::wins::icon(k.hwnd));
+                    p.map(|p| pictures.insert((k.hwnd, k.uid), p)).is_some()
+                });
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
-                    host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool() && (i.hidden || !unplugged || !for_drives(i.hwnd, i.uid)));
+                    let gone = n != host.icons.len();
+                    let more = complete(&mut host.icons, known, |k| pictures.remove(&(k.hwnd, k.uid)));
                     if bar != host.restart.bar {
                         host.asked = Asked::default();
                     }
@@ -765,7 +846,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         let more = host.asked.missing(owners(), &host.icons, window_pid);
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
                     }
-                    (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+                    (gone || more).then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
@@ -799,7 +880,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0, ticks: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -1012,6 +1093,23 @@ mod tests {
             b[8 + 24 + i * 2..][..2].copy_from_slice(&u.to_le_bytes());
         }
         b
+    }
+    #[test]
+    fn what_explorer_knows_is_added_once() {
+        let known = |uid| Known { hwnd: -256, uid, callback: 9, version: 4, hicon: 1, tip: "Steam".into() };
+        let picture = |_: &Known| Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] });
+        let mut l = vec![];
+        assert!(complete(&mut l, vec![known(1), known(2)], picture));
+        assert!(!complete(&mut l, vec![known(1), known(2)], picture), "nothing is there twice");
+        assert_eq!((l.len(), l[0].tip.as_str(), l[0].callback, l[0].version, l[0].available()), (2, "Steam", 9, 4, true));
+        assert!(!complete(&mut l, vec![known(3)], |_| None), "without a picture there is nothing to show");
+        l[0].hidden = true;
+        assert!(!complete(&mut l, vec![known(1)], picture), "what a program hides stays hidden");
+        // The program goes on by its GUID, and it is still the same icon.
+        let mut b = wire(MODIFY, 2, NIF_GUID.0 | NIF_TIP.0, "New");
+        b[8 + 936..8 + 940].copy_from_slice(&77u32.to_le_bytes());
+        assert_eq!(apply(&mut l, &parse(&b).unwrap(), |_| None, drop), Some(true));
+        assert_eq!((l.len(), l[1].tip.as_str(), l[1].guid), (2, "New", 77));
     }
     #[test]
     fn life_of_an_icon() {
