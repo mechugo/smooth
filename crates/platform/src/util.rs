@@ -6,6 +6,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Time::*;
 use windows::Win32::UI::HiDpi::*;
@@ -260,6 +261,13 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+}
+/// The full path of a program that comes with Windows. By its name alone Windows would look next to our own file first,
+/// and that may still be in the folder for downloads.
+pub fn system(name: &str) -> String {
+    let mut b = [0u16; 260];
+    unsafe { GetSystemDirectoryW(Some(&mut b)) };
+    format!("{}\\{name}", text(&b))
 }
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
