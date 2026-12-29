@@ -83,33 +83,56 @@ fn ask(h: HWND, m: u32, w: usize, l: isize) -> Option<usize> {
     (ok.0 != 0).then_some(out)
 }
 
-/// `bar`: the first taskbar of Explorer. Its own icons are left out: we have a clock, a network and a volume of our own.
-pub fn list(bar: HWND) -> Vec<Known> {
+/// The icon for removing a drive safely, the one of Explorer's own that we have nothing for. Explorer does not send it again
+/// when a new taskbar asks.
+pub fn removes_drives(class: &str, uid: u32) -> bool {
+    class == "SystemTray_Main" && uid == 1226
+}
+
+/// `bar`: the first taskbar of Explorer. Its other icons are left out: we have a clock, a network and a volume of our own.
+/// Also returns whether these are all there are: Explorer may be too busy to answer.
+pub fn list(bar: HWND) -> (Vec<Known>, bool) {
     let explorer = crate::wins::pid(bar);
     let near = child(Some(bar), w!("TrayNotifyWnd")).and_then(|h| child(Some(h), w!("SysPager"))).and_then(|h| child(Some(h), w!("ToolbarWindow32")));
     let behind = child(None, w!("NotifyIconOverflowWindow")).and_then(|h| child(Some(h), w!("ToolbarWindow32")));
     let mut out = vec![];
+    let mut all = near.is_some() && behind.is_some();
     for t in [near, behind].into_iter().flatten().filter(|t| crate::wins::pid(*t) == explorer) {
-        let Some(o) = Other::new(explorer) else { break };
-        for i in 0..ask(t, TB_BUTTONCOUNT, 0, 0).unwrap_or(0).min(200) {
+        let (Some(o), Some(n)) = (Other::new(explorer), ask(t, TB_BUTTONCOUNT, 0, 0)) else {
+            all = false;
+            continue;
+        };
+        for i in 0..n.min(200) {
             // It says no when there are fewer by now. Without an answer there will be none for the others either.
             match ask(t, TB_GETBUTTON, i, o.room as isize) {
-                None => break,
-                Some(0) => continue,
+                None => {
+                    all = false;
+                    break;
+                }
+                Some(0) => {
+                    all = false;
+                    continue;
+                }
                 Some(_) => {}
             }
-            let Some(b) = o.read::<32>(o.room) else { break };
+            let Some(b) = o.read::<32>(o.room) else {
+                all = false;
+                break;
+            };
             let at = |n: usize| usize::from_le_bytes(b[n..n + 8].try_into().unwrap());
-            let Some(k) = o.read::<32>(at(16) as _).and_then(|d| known(&b, &d)) else { continue };
-            let pid = crate::wins::pid(HWND(k.hwnd as _));
-            if pid != 0 && pid != explorer {
+            let d = o.read::<32>(at(16) as _);
+            all &= d.is_some();
+            let Some(k) = d.and_then(|d| known(&b, &d)) else { continue };
+            let h = HWND(k.hwnd as _);
+            let pid = crate::wins::pid(h);
+            if pid != 0 && (pid != explorer || removes_drives(&crate::wins::class(h), k.uid)) {
                 // A program without words on its icon goes by its name.
                 let tip = Some(o.text(at(24))).filter(|t| !t.trim().is_empty()).or_else(|| crate::util::process_path(pid).map(|p| crate::util::file_stem(&p)));
                 out.push(Known { tip: tip.unwrap_or_default(), ..k });
             }
         }
     }
-    out
+    (out, all)
 }
 
 #[cfg(test)]
@@ -130,11 +153,16 @@ mod tests {
         (b[8], d[20]) = (4, 77);
         assert_eq!(known(&b, &d), None, "not what it is taken for");
     }
+    #[test]
+    fn of_explorer_only_the_one_for_drives_is_taken() {
+        assert!(removes_drives("SystemTray_Main", 1226));
+        assert!(!removes_drives("SystemTray_Main", 1220) && !removes_drives("TrayNotifyWnd", 1226));
+    }
     /// By hand, on Windows 10: `cargo test -p smooth-platform known_tray -- --ignored --nocapture`. Changes nothing.
     #[test]
     #[ignore]
     fn show_them() {
-        for k in crate::taskbar::explorer_bars().first().map(|b| list(*b)).unwrap_or_default() {
+        for k in crate::taskbar::explorer_bars().first().map(|b| list(*b).0).unwrap_or_default() {
             let picture = crate::image::from_hicon(HICON(k.hicon as _)).map(|p| (p.w, p.h));
             println!(
                 "{} uid {} version {} {:?} tip {}",

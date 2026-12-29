@@ -49,11 +49,15 @@ impl Icon {
     }
 }
 
+fn for_drives(window: isize, uid: u32) -> bool {
+    known_tray::removes_drives(&crate::wins::class(hwnd(window)), uid)
+}
 fn pin_key(r: &Request, by_guid: bool) -> String {
-    if by_guid {
+    let h = hwnd(r.hwnd);
+    // This one can come with its GUID and, from Explorer's list, without.
+    if by_guid && !for_drives(r.hwnd, r.uid) {
         return format!("guid:{:032x}", r.guid);
     }
-    let h = hwnd(r.hwnd);
     if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
         return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
     }
@@ -499,9 +503,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     // Those that are complete already.
                     (h.ticks == 2 || h.ticks % 15 == 0).then(|| h.icons.iter().filter(|i| i.image.is_some() || i.hidden).map(|i| (i.hwnd, i.uid)).collect::<Vec<_>>())
                 });
+                let mut unplugged = false;
                 // Explorer and the owners of the icons may send us something while they answer, so nothing is held on to here.
                 let mut known = due.and_then(|have| Some((have, explorer()?))).map_or(vec![], |(have, e)| {
-                    let mut v = known_tray::list(e);
+                    let (mut v, all) = known_tray::list(e);
+                    // Its window stays when the last drive is gone, so that says nothing. One that came just now is no older than the list.
+                    unplugged = all && have.iter().any(|i| for_drives(i.0, i.1)) && !v.iter().any(|k| for_drives(k.hwnd, k.uid));
                     v.retain(|k| !have.contains(&(k.hwnd, k.uid)));
                     v
                 });
@@ -514,7 +521,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
-                    host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool() && (i.hidden || !unplugged || !for_drives(i.hwnd, i.uid)));
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     let gone = n != host.icons.len();
                     let more = complete(&mut host.icons, known, |k| pictures.remove(&(k.hwnd, k.uid)));
