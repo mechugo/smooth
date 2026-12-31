@@ -27,11 +27,12 @@ pub fn thick(st: &State) -> f32 {
 pub fn thin(st: &State) -> f32 {
     (st.cfg.bar.height * H / PILL_H).round()
 }
-/// In the corner of a strip along the edge the button for the desktop has no picture, only a line, as in Windows.
+/// In the corner of a strip along the edge the button for the desktop has no picture, only a line, as in Windows. However far
+/// the islands are from the edge: the strip reaches it all the same.
 pub const SLIVER: f32 = 7.0;
 pub fn sliver(st: &State) -> bool {
     let b = &st.cfg.bar;
-    b.right.last() == Some(&Island::ShowDesktop) && b.backing == smooth_core::config::Backing::Always && b.distance == 0.0 && !b.edge.upright()
+    b.right.last() == Some(&Island::ShowDesktop) && b.backing == smooth_core::config::Backing::Always && !b.edge.upright()
 }
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";

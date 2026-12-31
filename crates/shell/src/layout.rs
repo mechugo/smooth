@@ -97,8 +97,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             _ if p.kind == Island::Pill && !edge.upright() => bar::pill_height(st, ctx.monitor),
             _ => rest,
         };
+        // The line for the desktop is in the very corner, whatever the distance of the others.
+        let at = if p.kind == Island::ShowDesktop && bar::sliver(st) { width - bar::SLIVER } else { p.x };
         // Panels grow away from the edge.
-        (p.kind, edge.place((ctx.w, ctx.h), Seat { at: p.x, len: p.w, off: margin + (bar::thick(st) - rest) / 2.0, deep }))
+        (p.kind, edge.place((ctx.w, ctx.h), Seat { at, len: p.w, off: margin + (bar::thick(st) - rest) / 2.0, deep }))
     };
     let mut out: Vec<_> = placed.into_iter().map(place).collect();
     if edge.upright() && !st.pill_away(ctx.monitor) {
@@ -476,6 +478,20 @@ mod tests {
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn on_a_strip_the_button_for_the_desktop_is_a_line_in_the_corner_at_any_distance() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.put(Island::ShowDesktop, Some(Zone::Right));
+        st.cfg.bar.backing = smooth_core::config::Backing::Always;
+        for distance in [0.0, 10.0, 24.0] {
+            st.cfg.bar.distance = distance;
+            let v = islands(&st, &sh, &mut ctx, None);
+            let (i, r) = v[v.len() - 1];
+            assert_eq!((i, r.w, r.right()), (Island::ShowDesktop, bar::SLIVER, ctx.w));
+            assert!(v[v.len() - 2].1.right() <= r.x);
+        }
     }
     /// Start and the apps on the left, what tells something on the right, the pill in between.
     fn spread(st: &mut State) {
